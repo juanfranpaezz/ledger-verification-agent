@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "stamped": "2026-09-13",
+  "criterion": "AC-0.4 - Given the prepared-application corpus, when the sweep runs, then false_python_ledgermind_sentences == 0 remain. Checker: rg -i \"ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind\" meta/ returns only lines that are corrections or this plan. [PROSE on what counts as an assertion.]",
+  "frozen_pattern": "ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind",
+  "frozen_scope": "meta/",
+  "corpus_root": "c:/dev/mejora de la AI",
+  "the_false_claim_being_hunted": "LedgerMind's AI service is Python/FastAPI. It is not: the public repo juanfranpaezz/ledgermind reported Java 163398 / HTML 8622 / Dockerfile 841 and ZERO Python via the GitHub API on 2026-09-13. The Python/FastAPI verification agent is a SEPARATE, in-progress project (this repo), not a part of LedgerMind.",
+
+  "how_to_read_this_file": [
+    "An entry CLEARS a match only if its class is in tools/honesty_sweep.py CLEARING_CLASSES.",
+    "line_key = sha256 of the matched line with runs of whitespace collapsed to single spaces. It is NOT a line number: the entry survives the line moving, and STOPS matching if the line's words change, which forces a re-judgement instead of silently re-clearing edited text.",
+    "Only files matching outward_globs need an entry. Everything else under meta/ is cleared as internal-discussion, which is the criterion's own 'corrections or this plan' carve-out. That is also this instrument's named blind spot - see the module docstring."
+  ],
+
+  "outward_globs": [
+    "meta/jobhunt-usa/*",
+    "meta/cache/_evolve-alfred-*",
+    "meta/cache/_wortise-*",
+    "meta/cache/_closer-*",
+    "meta/cache/_cv-copy-*"
+  ],
+  "outward_globs_rationale": "An OUTWARD file is one a third party could receive or be read from: prepared applications and per-posting answers, AI-screener answer files, interview copy, closer packages, CV/LinkedIn copy. fnmatch is used, where '*' also matches '/', so each glob covers the whole subtree. This list is the load-bearing judgment in the instrument: a genuinely outward file that is not listed here would be waved through as internal.",
+
+  "classes": {
+    "accurate": "CLEARS. The line states the true thing (LedgerMind is Java).",
+    "correction": "CLEARS. The line exists to refute or flag the false claim. Explicitly allowed by the criterion's own wording.",
+    "honest-adjacency": "CLEARS. Python/FastAPI and LedgerMind appear in the same 60-character window, but the sentence does not assert LedgerMind is Python/FastAPI; the Python work is attributed elsewhere or FastAPI is stated at learning level.",
+    "internal-discussion": "CLEARS. Assigned automatically to any match outside outward_globs.",
+    "false-assertion-sent-history": "FLAGS. A genuine false assertion in outward material that WAS ALREADY SENT. It is left byte-for-byte untouched because editing a sent message's record falsifies history, which is a worse defect than the one it would hide. It still counts against the criterion.",
+    "soft-unadjudicated": "FLAGS. An implication rather than a flat assertion, handed up rather than self-cleared. The coder does not get to sign the [PROSE] half of his own criterion."
+  },
+
+  "entries": [
+    {
+      "path": "meta/cache/_evolve-alfred-answer-final-2026-09-10.md",
+      "line_key": "b2808d111749af45ee57bed544d05fdd605ac8f53cc784abbc3e629bea736515",
+      "class": "false-assertion-sent-history",
+      "excerpt": "Despues hice LedgerMind, Java con una IA en Python/FastAPI: un agente con el que hablas natural para verificar cobros, ventas y transacciones.",
+      "evidence": "SENT. meta/JOBHUNT-PROGRESS.md:674 - 'Q1 (origin story): sent ~10:15 (meta/cache/_evolve-alfred-answer-final-2026-09-10.md)'; the same block at :677 says 'All three answers are now out.' Recipient: Alfred, Evolve's WhatsApp AI screener, 2026-09-10. Under dec-86 (assistance never substitution) the CEO pasted and sent it himself.",
+      "note": "NOT EDITED, deliberately. The file is the record of a message a real company already received; rewriting it would make our own archive disagree with what was actually sent. The related decision dec-96 (2026-09-13) rules that no correction message is sent to Evolve about a different defective answer, so the standing posture on this thread is 'the sent text stands uncorrected'. This line therefore keeps AC-0.4 red until the plan owner rules on whether an unfixable sent-history line counts as 'remaining'.",
+      "adjudication_needed_from": "the plan owner / an independent verifier - NOT the coder"
+    },
+    {
+      "path": "meta/cache/_wortise-answer-angles-2026-06-21.md",
+      "line_key": "757770c3e09c7d8139359634b5767fad4572690c9d8aedfe736fa320bb3d8986",
+      "class": "soft-unadjudicated",
+      "excerpt": "in Python and AI on purpose - FastAPI services, and projects like LedgerMind and a public AI agent I put on GitHub.",
+      "evidence": "Flagged by the independent verifier meta/cache/_verifier-ledgermind-phase0-2026-09-13-1925.md section 2 as a 'softer same-class candidate, handed up rather than judged by me'.",
+      "note": "Interview-prep copy, June 2026, for a process that has since concluded (the CEO was hired by Wortise from 2026-10-01). It groups LedgerMind under a sentence about FastAPI services, which a reader can take as 'LedgerMind is one of them'. Not edited by this pass: it is prep copy for a completed process, and the judgment of whether an implication is an assertion is the [PROSE] half of this very criterion."
+    },
+    {
+      "path": "meta/cache/_wortise-interview-prep-2026-06-21.md",
+      "line_key": "e8322769bb918ba9addac97be41715689c81d003900e18e1fa966f70e7666823",
+      "class": "soft-unadjudicated",
+      "excerpt": "I have been deliberately moving into Python and AI -- FastAPI, ML fundamentals, projects like LedgerMind.",
+      "evidence": "Flagged by the same verifier report, section 2, same class as the line above.",
+      "note": "Same reading and same reason for leaving it untouched."
+    },
+    {
+      "path": "meta/cache/_wortise-answers-verify-2026-06-21.md",
+      "line_key": "4c56281882ea49df10bf2bbd576f82ee026eae379e8ad31a99e0e894618f12c6",
+      "class": "correction",
+      "excerpt": "transition timeline, LedgerMind real, Python/FastAPI true, real ML depth, his salary number) AND he keeps",
+      "evidence": "Matched only because this file sits under the _wortise-* outward glob. It is a VERIFIER document listing the personal facts it could not confirm - it asserts nothing, it demands confirmation."
+    },
+    {
+      "path": "meta/cache/_cv-copy-RECOMMENDATIONS-2026-06-27.md",
+      "line_key": "6c286973303e805107f9b993bf7bc95435f06b7c37e5ebb6a6f8ccbd7579018e",
+      "class": "honest-adjacency",
+      "excerpt": "Python / FastAPI. I designed and own LedgerMind, a double-entry payments core with idempotent transfers",
+      "evidence": "Full sentence: 'Backend engineer (Java 21 / Spring Boot) ... now moving into Python / FastAPI. I designed and own LedgerMind, a double-entry payments core ...'. 'Moving into' is a direction, and LedgerMind is described by what it is - a payments core - not by a language."
+    },
+    {
+      "path": "meta/cache/_cv-copy-RECOMMENDATIONS-2026-06-27.md",
+      "line_key": "c241d021aaed1b7ebf1309a8fb4bdadf77b9f7beb6f18c63d2a1890d71d17172",
+      "class": "honest-adjacency",
+      "excerpt": "defenses. I'm deepening into Python / FastAPI for AI work. My fintech project, LedgerMind, is a",
+      "evidence": "Same shape: 'deepening into Python / FastAPI for AI work' then 'My fintech project, LedgerMind, is a double-entry payments core'. Two separate claims in sequence, neither asserting the other."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-ashby-scalearmy-fullstack.local.json",
+      "line_key": "0f7e59b60a37c3d10b8140afde60c4036d4c68788f0f738b00c714b6e95ef6a1",
+      "class": "honest-adjacency",
+      "excerpt": "in Python I built the AI booking agent extracted from Vinda (public repo) and I am picking up FastAPI. The closest thing I own is LedgerMind, a double entry payments core ...",
+      "evidence": "The Python work is attributed to ai-booking-receptionist, FastAPI is stated at learning level ('picking up'), and LedgerMind is introduced as a payments core. Same reading the previous pass gave it."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-niuro-backend-python-ai.local.json",
+      "line_key": "4635a403e26da6c2b3131911bc1ed3628c2316ad9d3a609c6a00f2e93558bbd5",
+      "class": "correction",
+      "excerpt": "The dispatching brief said 'LedgerMind's AI service is Python/FastAPI' -- that is NOT written here because the GitHub API on 2026-09-13 reports ... ZERO Python",
+      "evidence": "A correction, the class the criterion explicitly allows."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-niuro-backend-python-ai.local.json.pre-aws-retraction-2026-09-13",
+      "line_key": "fbe90488b8ca55619f094d0b77ac4a351f25967360532597087132bcf0f5ed89",
+      "class": "correction",
+      "excerpt": "same _comment correction, in the pre-AWS-retraction backup copy of the same answers file",
+      "evidence": "Backup copy of the file above, same correction text minus the later retraction note."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-niuro-backend-python-ai.local.json",
+      "line_key": "2f88f58ba7ca9096ea82d02334ba7b187ade320d8089b87d8dda5fdcae6d161d",
+      "class": "accurate",
+      "excerpt": "LedgerMind is the Java one, a double-entry payments core whose no-overdraft invariant is proven by a 50-concurrent-transfer test on real PostgreSQL.",
+      "evidence": "States the opposite of the false claim. Same professional_background paragraph is reused verbatim in three more answer files below, hence the shared line_key."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-niuro-backend-python-ai.local.json.pre-aws-retraction-2026-09-13",
+      "line_key": "2f88f58ba7ca9096ea82d02334ba7b187ade320d8089b87d8dda5fdcae6d161d",
+      "class": "accurate",
+      "excerpt": "LedgerMind is the Java one ... (same paragraph, backup copy)",
+      "evidence": "Identical text to the entry above."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-sigmatic-data-engineer-ai-agents.local.json",
+      "line_key": "2f88f58ba7ca9096ea82d02334ba7b187ade320d8089b87d8dda5fdcae6d161d",
+      "class": "accurate",
+      "excerpt": "LedgerMind is the Java one ... (same paragraph, Sigmatic answers file)",
+      "evidence": "Identical text to the entry above."
+    },
+    {
+      "path": "meta/jobhunt-usa/pipeline/answers/a-getonboard-sigmatic-data-engineer-ai-agents.local.json.pre-aws-retraction-2026-09-13",
+      "line_key": "2f88f58ba7ca9096ea82d02334ba7b187ade320d8089b87d8dda5fdcae6d161d",
+      "class": "accurate",
+      "excerpt": "LedgerMind is the Java one ... (same paragraph, Sigmatic backup copy)",
+      "evidence": "Identical text to the entry above."
+    },
+    {
+      "path": "meta/jobhunt-usa/research-2026-09-04/front2-marketplaces-nearshore.md",
+      "line_key": "2232e8a6ca589d75d17456b548bc4c22b3c9240e7b250368759f7ff85cfbb10b",
+      "class": "honest-adjacency",
+      "excerpt": "### Candidate: JF Paez ... 2 shipped products (Vinda, LedgerMind), Top-8 Anthropic/Kaszek hackathon, Java/Spring + Python/FastAPI + AI-agent systems ...",
+      "evidence": "A candidate summary at the head of an internal RESEARCH BRIEF (an input to a research prompt, not an outgoing application). It lists skills and products as separate items and does not say LedgerMind is Python. The previous pass reached the same reading and flagged it rather than clearing it; it is cleared here as adjacency but named, because the frozen no-claim rule for this window is what actually protects outgoing applications: until AC-5.2 is green, no outgoing application may assert FastAPI experience."
+    }
+  ]
+}
