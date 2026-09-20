@@ -234,7 +234,11 @@ def load_recorded(half: str, root: Path | None = None) -> LedgerSnapshot:
             posted_debits=int(row["postedDebits"]),
             posted_credits=int(row["postedCredits"]),
             pending_debits=int(row.get("pendingDebits", 0)),
-            allow_negative=bool(row["allowNegative"]),
+            # THREE-STATE, never guessed (open-list finding O2, 2026-09-17): a JSON null or a
+            # missing key is "undeclared" (None), not a floor of 0. bool(None) was the guess.
+            allow_negative=(
+                None if row.get("allowNegative") is None else bool(row["allowNegative"])
+            ),
             reported_balance=account_views.get(str(row["address"])),
             pending_debits_assumed="pendingDebits" not in row,
             account_id=None if row.get("id") is None else int(row["id"]),

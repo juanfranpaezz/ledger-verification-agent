@@ -36,7 +36,12 @@ THE THREE CHECKS AND THE LEGS EACH ONE ACTUALLY RUNS
         (``Account.availableBalance``, the three-term form - dropping the pending
         term is mutation M1 in the Phase-0 record).
     N2  replay    - and no account was below its floor at ANY point: the postings
-        are replayed in chain order and the floor is tested after every one.
+        are replayed in CHAIN order (``posting_hash.seq``, the order ``JournalChainer``
+        assigned - never posting-id order, because a posting that commits late can
+        carry a lower id and a higher seq) and the floor is tested after every one.
+        Postings not yet chained follow, in id order; with no ``posting_hash`` rows at
+        all the replay falls back to id order and says so by name (``_replay_order``).
+        Today's ``pendingDebits`` is applied at every step and that is declared too.
 
 (c) ``hash_chain_continuity``
     H1  every link recomputes (``journal_chain.verify_chain``, re-derived from
@@ -52,9 +57,15 @@ THE THREE CHECKS AND THE LEGS EACH ONE ACTUALLY RUNS
         disagreement is a finding either way and is reported as a violation; the
         ledger's answer is never used as this module's answer.
 
-The checkpoint SIGNATURE is reported on its own plane (``SignatureReport``) and does
-not gate the verdict, because "could not verify" is not evidence of tamper. See
-``checkpoint_signature``.
+    H4  a cryptographically INVALID checkpoint signature is a violation, exactly as
+        ``JournalCheckpointService.audit()`` folds ``!signatureValid`` into ``tampered``.
+        ONLY ``INVALID`` gates (a backend ran and the signature does not close under the
+        key the checkpoint carries). ``UNVERIFIED-SIGNATURE`` never gates, because
+        "could not verify" is not evidence of tamper.
+
+The checkpoint SIGNATURE is still reported on its own plane (``SignatureReport``) so the
+reader sees VERIFIED / INVALID / UNVERIFIED / absent separately from the chain; H4 is
+the one place the two planes meet. See ``checkpoint_signature``.
 """
 
 from __future__ import annotations
@@ -62,7 +73,7 @@ from __future__ import annotations
 from typing import Iterable
 
 from .checkpoint_signature import MlDsaBackend, verify_checkpoint
-from .journal_chain import ChainResult, verify_chain
+from .journal_chain import ChainResult, Posting, verify_chain
 from .ledger_snapshot import AccountRow, LedgerSnapshot
 from .verdict import (
     HASH_CHAIN_CONTINUITY,
@@ -70,10 +81,12 @@ from .verdict import (
     NO_DATA,
     NO_OVERDRAFT,
     OK,
+    SIGNATURE_INVALID,
     VIOLATION,
     CheckVerdict,
     Citation,
     LedgerVerdict,
+    SignatureReport,
     Violation,
     decide,
 )
@@ -85,6 +98,47 @@ def _status(violations: Iterable[Violation]) -> str:
 
 def _account_citation(row: AccountRow, source: str, detail: str) -> Citation:
     return Citation(kind="account", ref="account:" + row.address, source=source, detail=detail)
+
+
+def _replay_order(snapshot: LedgerSnapshot, skipped: list[str]) -> tuple[list[Posting], str]:
+    """The order the N2 replay walks the journal: CHAIN order, never posting-id order.
+
+    ``JournalChainer.chainPendingPostings`` chains by ABSENCE from ``posting_hash``, not by
+    an id watermark, and its own comment names the consequence: a posting with a LOWER id
+    that commits late carries a HIGHER seq. Walking by id would replay it too early and
+    report a dip the journal never had (open-list finding O1, 2026-09-17). The rule:
+
+    1. postings that have a chain link are walked by ``seq``; a duplicate seq (which a sound
+       ``posting_hash`` cannot hold - the chainer assigns ``++seq``) breaks the tie on
+       posting id, so the order is total and deterministic;
+    2. postings with NO link yet (the chainer runs asynchronously) follow the chained ones,
+       in id order - exactly the order ``findUnchainedOrderByIdAsc`` will hand them to the
+       chainer - and that is DISCLOSED by name;
+    3. with no ``posting_hash`` rows at all, chain order is unknowable: fall back to id order
+       and SAY SO in ``legs_skipped``.
+    """
+    if not snapshot.links:
+        skipped.append(
+            "N2 replay: this snapshot carries no posting_hash rows, so chain order is unknown and "
+            "the postings were replayed in posting-id order. A posting that committed late with a "
+            "lower id would be replayed out of order here."
+        )
+        return sorted(snapshot.postings, key=lambda p: p.id), "posting-id (no chain links)"
+    seq_of: dict[int, int] = {}
+    for link in sorted(snapshot.links, key=lambda item: (item.seq, item.posting_id)):
+        seq_of.setdefault(link.posting_id, link.seq)
+    chained = sorted(
+        (p for p in snapshot.postings if p.id in seq_of), key=lambda p: (seq_of[p.id], p.id)
+    )
+    unchained = sorted((p for p in snapshot.postings if p.id not in seq_of), key=lambda p: p.id)
+    if not unchained:
+        return chained, "chain-seq"
+    skipped.append(
+        "N2 replay: " + str(len(unchained)) + " posting(s) not yet chained (id="
+        + ",".join(str(p.id) for p in unchained) + ") were replayed after the chained ones, in "
+        "id order - the order the chainer will assign them (findUnchainedOrderByIdAsc)"
+    )
+    return chained + unchained, "chain-seq, then " + str(len(unchained)) + " unchained by posting id"
 
 
 # --------------------------------------------------------------------------- #
@@ -326,10 +380,11 @@ def check_no_overdraft(snapshot: LedgerSnapshot) -> CheckVerdict:
     # --- N2: and at every point of the replay -------------------------------- #
     by_id = {row.account_id: row for row in snapshot.accounts if row.account_id is not None}
     replay_steps = 0
+    replay_order = "not run"
     if snapshot.postings and by_id and len(by_id) == len(snapshot.accounts):
         running = {account_id: 0 for account_id in by_id}
         flagged: set[tuple[int, int]] = set()
-        ordered = sorted(snapshot.postings, key=lambda p: p.id)
+        ordered, replay_order = _replay_order(snapshot, skipped)
         for posting in ordered:
             if posting.debit_account_id not in running or posting.credit_account_id not in running:
                 skipped.append(
@@ -352,7 +407,8 @@ def check_no_overdraft(snapshot: LedgerSnapshot) -> CheckVerdict:
                             check=NO_OVERDRAFT,
                             code="account_below_floor_during_replay",
                             message=(
-                                "replaying the journal in chain order, account " + row.address
+                                "replaying the journal in " + replay_order + " order, account "
+                                + row.address
                                 + " (allowNegative=false) reaches " + str(available)
                                 + " immediately after posting id=" + str(posting.id) + " ("
                                 + posting.idempotency_key + "), below its floor of 0. "
@@ -373,6 +429,18 @@ def check_no_overdraft(snapshot: LedgerSnapshot) -> CheckVerdict:
                             ),
                         )
                     )
+        # O5 (2026-09-17): the corpus carries no reservation history, so the replay can only
+        # apply TODAY's pendingDebits at every step. Declared by name, never silent.
+        reserved = sorted(
+            row.address for row in by_id.values() if row.has_floor and row.pending_debits != 0
+        )
+        if reserved and replay_steps:
+            skipped.append(
+                "N2 replay: pendingDebits as it stands NOW was applied at every replay step for "
+                + ",".join(reserved) + ". The corpus carries no reservation history, so each "
+                "intermediate available balance is today's reservation projected onto the past, "
+                "not the reservation that existed at that step."
+            )
     else:
         if not snapshot.postings:
             skipped.append("N2 replay: no postings in this snapshot; only the current state was floor-tested")
@@ -406,6 +474,7 @@ def check_no_overdraft(snapshot: LedgerSnapshot) -> CheckVerdict:
             "accounts_with_a_floor": sum(1 for row in snapshot.accounts if row.has_floor),
             "accounts_with_an_undeclared_floor": len(undeclared),
             "replay_steps": replay_steps,
+            "replay_order": replay_order,
             "legs_skipped": skipped,
         },
         citations=citations,
@@ -416,11 +485,48 @@ def check_no_overdraft(snapshot: LedgerSnapshot) -> CheckVerdict:
 # --------------------------------------------------------------------------- #
 # (c) hash-chain continuity
 # --------------------------------------------------------------------------- #
-def check_hash_chain_continuity(snapshot: LedgerSnapshot) -> CheckVerdict:
+def check_hash_chain_continuity(
+    snapshot: LedgerSnapshot, signature: SignatureReport | None = None
+) -> CheckVerdict:
+    violations: list[Violation] = []
+    notes: list[str] = []
+
+    # --- H4: a cryptographically INVALID checkpoint signature gates the verdict ------ #
+    # JournalCheckpointService.audit():
+    #     tampered = !chain.intact() || !s.signatureValid() || !s.signedHeadStillInChain()
+    # ONLY the INVALID status counts here: a backend actually ran and the signature does not
+    # close under the key the checkpoint carries. UNVERIFIED-SIGNATURE (no backend, or a
+    # backend that failed structurally) is "could not verify", which is not evidence of
+    # tamper and never becomes a violation. (Open-list finding O3, 2026-09-17.)
+    if signature is not None and signature.status == SIGNATURE_INVALID:
+        violations.append(
+            Violation(
+                check=HASH_CHAIN_CONTINUITY,
+                code="checkpoint_signature_invalid",
+                message=(
+                    "the checkpoint signature at chainSeq=" + str(signature.chain_seq)
+                    + " does NOT close under the key the checkpoint carries (backend "
+                    + signature.backend + "): the signed head, the signature or the key row was "
+                    "rewritten. LedgerMind's own audit() reports this as tampered, and so does "
+                    "this verifier."
+                ),
+                citations=signature.citations
+                or (
+                    Citation(
+                        kind="checkpoint",
+                        ref="checkpoint:chainSeq=" + str(signature.chain_seq),
+                        source=snapshot.source_of("journal_checkpoint"),
+                        detail="status=" + signature.status,
+                    ),
+                ),
+            )
+        )
+
     if not snapshot.links:
         return CheckVerdict(
             check=HASH_CHAIN_CONTINUITY,
-            status=NO_DATA,
+            status=VIOLATION if violations else NO_DATA,
+            violations=tuple(violations),
             examined={"links": 0},
             notes=(
                 "no posting_hash rows in this snapshot. They have no REST and no MCP surface, so "
@@ -428,8 +534,6 @@ def check_hash_chain_continuity(snapshot: LedgerSnapshot) -> CheckVerdict:
             ),
         )
 
-    violations: list[Violation] = []
-    notes: list[str] = []
     links_source = snapshot.source_of("posting_hashes")
     result: ChainResult = verify_chain(snapshot.postings_by_id, snapshot.links)
 
@@ -598,16 +702,20 @@ def check_all(
     snapshot: LedgerSnapshot,
     signature_backend: MlDsaBackend | None = None,
 ) -> LedgerVerdict:
-    """Run the three checks and produce the object the Phase-2 endpoint returns."""
-    checks = (
-        check_money_conservation(snapshot),
-        check_no_overdraft(snapshot),
-        check_hash_chain_continuity(snapshot),
-    )
+    """Run the three checks and produce the object the Phase-2 endpoint returns.
+
+    The signature plane is verified FIRST because an INVALID result is an input to the
+    chain check (leg H4): the verdict must gate on it, as the Java ``audit()`` does.
+    """
     signature = verify_checkpoint(
         snapshot.checkpoint,
         backend=signature_backend,
         source=snapshot.source_of("journal_checkpoint"),
+    )
+    checks = (
+        check_money_conservation(snapshot),
+        check_no_overdraft(snapshot),
+        check_hash_chain_continuity(snapshot, signature=signature),
     )
     return LedgerVerdict(
         verdict=decide(checks),

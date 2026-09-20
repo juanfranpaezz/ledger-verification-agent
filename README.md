@@ -61,7 +61,7 @@ what it decided.
 | Check | What it proves | Legs it actually runs |
 |-------|----------------|-----------------------|
 | `money_conservation` | money is neither created nor destroyed | per-transfer legs balance; the ledger's account counters equal a replay of every posting; system-wide `sum(postedCredits - postedDebits) == 0` |
-| `no_overdraft` | no account sits below its floor | now, and at **every step of the replay**. The floor is 0 only when `allowNegative` is false: `external:funding` legally sits at -158000 and a checker that flags it is useless |
+| `no_overdraft` | no account sits below its floor | now, and at **every step of the replay** (walked in chain order, `posting_hash.seq`, never posting-id order). The floor is 0 only when `allowNegative` is false: `external:funding` legally sits at -158000 and a checker that flags it is useless; an undeclared floor is named, never guessed |
 | `hash_chain_continuity` | the journal was not edited after the fact | every link recomputed from `JournalChainer.entryHash`; the signed checkpoint still anchors its head; and a cross-check against LedgerMind's own `/api/journal/verify` |
 
 Each violation carries `citations[]` naming the exact posting, account or chain link,
@@ -89,10 +89,16 @@ agrees with the declared algorithm, and the key and signature have the ML-DSA-65
 sizes. `--mldsa-openssl` opts in to an OpenSSL >= 3.5 CLI backend that does verify the
 signature for real; it is off by default so the verdict cannot change between machines.
 
+When a backend does run and the signature does **not** close (`INVALID`), the verdict is
+`TAMPERED` and the CLI exits 1 - the same rule as LedgerMind's own `audit()`
+(`tampered = !intact || !signatureValid || !signedHeadStillInChain`). `UNVERIFIED-SIGNATURE`
+never changes the verdict or the exit code: "could not verify" is not evidence of tamper.
+
 Note that on the tampered corpus the signature still verifies while the chain is
 broken. That is correct and is LedgerMind's own documented behaviour: the signature
 anchors the head *in time*, and the SHA-256 chain is what betrays an edit. They are
-separate planes and conflating them destroys information.
+separate planes and conflating them destroys information; only a signature proven
+INVALID crosses from its plane into the verdict.
 
 ## Layout
 

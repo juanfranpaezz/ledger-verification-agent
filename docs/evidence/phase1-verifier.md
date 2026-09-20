@@ -192,3 +192,27 @@ Real non-repudiation needs a key anchored outside the database.
   signature cannot be re-verified against a future run of the stack.
 * Nothing here is an independent verdict. This file is evidence produced by the author
   of the code; a fresh-context verifier has not re-derived it.
+
+## Correction 2026-09-19 - open-list fixes (fresh-context verification of 2026-09-17, O1/O2/O3/O5)
+
+APPENDED, nothing above edited. Two sentences above are now FALSE and are corrected here:
+
+* "the signature does not gate the verdict" (section on the two planes) - SUPERSEDED. A
+  cryptographically INVALID checkpoint signature is now a `hash_chain_continuity` violation
+  (`checkpoint_signature_invalid`, leg H4) and the verdict is TAMPERED / CLI exit 1, mirroring
+  `JournalCheckpointService.audit()` (`tampered = !intact || !signatureValid || !signedHeadStillInChain`).
+  UNVERIFIED-SIGNATURE still never gates: "could not verify" is not evidence of tamper. The two
+  planes are still reported separately; H4 is the one place they meet.
+* "replayed in chain order" - was replayed in POSTING-ID order (O1, a real false positive when a
+  posting commits late with a lower id and a higher seq, the case `JournalChainer`'s own comment
+  names). Now walked by `posting_hash.seq` (ties on posting id; unchained postings follow in id
+  order, named; no links at all -> id order, named in `legs_skipped`). `examined["replay_order"]`
+  says which order ran.
+* `load_recorded` no longer guesses a floor when `allowNegative` is JSON null or absent (O2):
+  three-state `None`, reported by name; every-floor-null -> NO_DATA.
+* O5: today's `pendingDebits` applied at every replay step is now DECLARED in `legs_skipped`.
+
+Regression guards: `tests/test_verifier_open_list_o1_o5_2026_09_19.py` (16 tests, 13 RED at
+88db264, all GREEN after). O4 (honesty-sweep allowlist evidence unenforced) is NOT fixed here.
+Evidence and both-outcome runs: `meta/cache/_coder-ledgermind-phase1-o1-o3-fixes-2026-09-19-1430.md`
+in the project-docs repo. This is builder evidence, not an independent verdict.
