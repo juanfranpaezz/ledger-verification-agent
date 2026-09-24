@@ -84,6 +84,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -426,10 +427,9 @@ def capture_half(client, half, out_root, write):
 
     if write:
         half_dir = out_root / half
-        half_dir.mkdir(parents=True, exist_ok=True)
         for name, payload in files.items():
-            (half_dir / name).write_text(
-                json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            _write_text_where_approved(
+                half_dir / name, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
             )
     return files, statuses
 
@@ -530,6 +530,75 @@ def _is_inside(path: Path, root: Path) -> bool:
     return False
 
 
+def _refuse_if_redirected_or_protected(path: Path) -> None:
+    """Refuse a write location that is not where ``main()``'s --out guard approved.
+
+    ``main()`` hands the write sites paths under the RESOLVED --out, so nothing in them
+    redirects when the guard runs. Two legs, both FAIL CLOSED with ``RecorderError``:
+
+    - REDIRECTION: ``realpath`` of ``path`` must equal its literal absolute path. A junction
+      or symlink anywhere in the chain - one that pre-existed BELOW --out (``<out>/clean`` ->
+      tests/fixtures/recorded/clean) or one planted at --out during the network phase - makes
+      them differ. This leg binds the write to the APPROVED location, which the identity leg
+      alone cannot do: a write into RECORDED_ROOT is legal for the canned regeneration, so a
+      junction planted to RECORDED_ROOT in a non-destructive run would pass identity.
+    - IDENTITY: ``path`` must not be inside FIXTURES_ROOT unless it is inside RECORDED_ROOT
+      (``_is_inside``: file ids of the resolved path and every existing ancestor). Reached only
+      if the --out guard itself is broken; kept as the backstop for exactly that.
+    """
+    literal = os.path.abspath(os.fspath(path))
+    resolved = os.fspath(_canonical(path))
+    if os.path.normcase(resolved) != os.path.normcase(literal):
+        raise RecorderError(
+            "REFUSING TO WRITE: " + literal + " resolves to " + resolved + " - a junction, "
+            "symlink or mount point in its chain redirects the write away from the --out that "
+            "was checked (it may have been planted below --out, or after the check). Remove "
+            "the redirection or pass a --out that contains none."
+        )
+    if _is_inside(path, FIXTURES_ROOT) and not _is_inside(path, RECORDED_ROOT):
+        raise RecorderError(
+            "REFUSING TO WRITE: " + literal + " is inside the shipped fixture tree ("
+            + str(FIXTURES_ROOT) + ") and not under " + str(RECORDED_ROOT) + ", the only "
+            "place a regeneration may write."
+        )
+
+
+def _write_text_where_approved(target: Path, text: str) -> None:
+    """Write ``text`` to ``target`` so the bytes can only land where the --out guard approved.
+
+    S54, measured 2026-09-24: the guard decides once, on --out and its ancestors, before a
+    network phase of up to ~90 s, and the recorder then writes DESCENDANTS of --out. Three ways
+    a capture landed in the shipped tree anyway, identically before and after the UNC fix:
+    a junction below --out; a HARDLINK below --out (``Path.write_text`` opens the existing name
+    and truncates the file id it shares with a shipped file); a junction planted at --out during
+    the network phase. So every write re-checks at the write site
+    (``_refuse_if_redirected_or_protected``) BEFORE creating the directory (so no directory is
+    created in the tree), writes a FRESH temp file in it (new file id, link count 1), re-checks
+    the temp file's own resolved location (a directory swapped for a junction after the first
+    check shows here), and ``os.replace`` swaps the NAME. The existing file is never opened, so
+    a hardlink's other names keep their bytes. Text mode, like write_text.
+
+    Residual, stated: between the last check and ``os.replace`` a same-user process could
+    still swap a directory in the chain (microseconds, not the old ~90 s); the rename then
+    fails unless it also moved the temp file with it.
+    """
+    directory = target.parent
+    _refuse_if_redirected_or_protected(directory)  # before mkdir: create nothing in the tree
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix="." + target.name + ".", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        _refuse_if_redirected_or_protected(Path(temp_name))  # where the bytes really are
+        os.replace(temp_name, target)
+    except BaseException:
+        try:
+            os.unlink(temp_name)  # our own temp file only - never the target
+        except OSError:
+            pass
+        raise
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="AC-0.2 recorder: capture the corpus from a running LedgerMind"
@@ -587,6 +656,11 @@ def main(argv=None):
                 "--destructive-reset-and-tamper with the default --out to regenerate the full "
                 "canned corpus (that TRUNCATEs the target ledger)."
             )
+    if write:
+        # Every write site gets the RESOLVED --out the guard just approved: from here on any
+        # redirection in the chain (below --out, or planted during the network phase) is
+        # refused where the bytes are written - see _write_text_where_approved.
+        out_root = _canonical(out_root)
 
     # 1. Reset to the clean demo scenario, through the app's own endpoint.
     #
@@ -717,9 +791,8 @@ def main(argv=None):
         "regenerate_with": "py -m tools.record_fixtures",
     }
     if write:
-        out_root.mkdir(parents=True, exist_ok=True)
-        (out_root / "_corpus.json").write_text(
-            json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        _write_text_where_approved(
+            out_root / "_corpus.json", json.dumps(meta, indent=2, ensure_ascii=False) + "\n"
         )
         print("wrote: " + str(out_root / "_corpus.json"))
     else:

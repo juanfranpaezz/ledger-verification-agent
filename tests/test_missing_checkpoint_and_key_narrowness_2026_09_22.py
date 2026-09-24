@@ -326,14 +326,38 @@ def _tree_listing(root: Path):
     return sorted((p.relative_to(root).as_posix(), p.stat().st_size) for p in root.rglob("*"))
 
 
-@pytest.mark.parametrize("extra", [[], ["--destructive-reset-and-tamper"]])
-def test_A3res_FIRES_a_capture_into_the_SHIPPED_derived_corpus_is_REFUSED(monkeypatch, extra):
-    """RED before this change: the guard compared --out against RECORDED_ROOT only, so
-    --out <repo>/tests/fixtures/derived_from_source was accepted and a clean/ half would have
-    been written INSIDE the shipped derived corpus. Runs against the REAL shipped paths."""
+def _relocated_repo(tmp_path, monkeypatch):
+    """S54 (d), 2026-09-24: a byte copy of tests/fixtures under tmp_path, installed as the
+    recorder's protected roots, so a regressed guard can only ever write into the COPY (the
+    gate's mutants did overwrite _corpus.json when these tests ran on the real tree). The
+    real constants are pinned first, without writing, so the move hides nothing about which
+    tree the shipped recorder protects."""
     from tools import record_fixtures
 
-    target = REPO_ROOT / "tests" / "fixtures" / "derived_from_source"
+    assert record_fixtures.FIXTURES_ROOT == REPO_ROOT / "tests" / "fixtures"
+    assert record_fixtures.RECORDED_ROOT == RECORDED_CORPUS
+    fake_repo = tmp_path / "relocated_repo"
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures", fake_repo / "tests" / "fixtures")
+    (fake_repo / "tools").mkdir()
+    monkeypatch.setattr(record_fixtures, "FIXTURES_ROOT", fake_repo / "tests" / "fixtures")
+    monkeypatch.setattr(
+        record_fixtures, "RECORDED_ROOT", fake_repo / "tests" / "fixtures" / "recorded"
+    )
+    return fake_repo
+
+
+@pytest.mark.parametrize("extra", [[], ["--destructive-reset-and-tamper"]])
+def test_A3res_FIRES_a_capture_into_the_SHIPPED_derived_corpus_is_REFUSED(
+    monkeypatch, tmp_path, extra
+):
+    """RED before this change: the guard compared --out against RECORDED_ROOT only, so
+    --out <repo>/tests/fixtures/derived_from_source was accepted and a clean/ half would have
+    been written INSIDE the shipped derived corpus. Runs against a RELOCATED byte copy of the
+    shipped tree since S54 (d), 2026-09-24 - it used to run on the real one."""
+    from tools import record_fixtures
+
+    fake_repo = _relocated_repo(tmp_path, monkeypatch)
+    target = fake_repo / "tests" / "fixtures" / "derived_from_source"
     before = _tree_listing(target)
     client = _stub_network(monkeypatch)
 
@@ -346,12 +370,14 @@ def test_A3res_FIRES_a_capture_into_the_SHIPPED_derived_corpus_is_REFUSED(monkey
     assert _tree_listing(target) == before, "not one byte of the shipped corpus may change"
 
 
-def test_A3res_FIRES_a_fresh_SUBDIRECTORY_of_the_fixture_tree_is_refused_too(monkeypatch):
+def test_A3res_FIRES_a_fresh_SUBDIRECTORY_of_the_fixture_tree_is_refused_too(
+    monkeypatch, tmp_path
+):
     """The guard is containment, not equality: a path that does not exist yet, under the
-    fixture tree, is still inside the ground truth."""
+    fixture tree, is still inside the ground truth. (Relocated tree since S54 (d).)"""
     from tools import record_fixtures
 
-    fixtures = REPO_ROOT / "tests" / "fixtures"
+    fixtures = _relocated_repo(tmp_path, monkeypatch) / "tests" / "fixtures"
     target = fixtures / "capture-2026-09-22"
     before = _tree_listing(fixtures)
     _stub_network(monkeypatch)
@@ -366,13 +392,15 @@ def test_A3res_FIRES_a_fresh_SUBDIRECTORY_of_the_fixture_tree_is_refused_too(mon
     assert _tree_listing(fixtures) == before
 
 
-def test_A3res_FIRES_a_path_that_WALKS_into_the_fixture_tree_is_refused(monkeypatch):
-    """--out is resolved before the comparison, so a .. segment cannot get in sideways."""
+def test_A3res_FIRES_a_path_that_WALKS_into_the_fixture_tree_is_refused(monkeypatch, tmp_path):
+    """--out is resolved before the comparison, so a .. segment cannot get in sideways.
+    (Relocated tree since S54 (d).)"""
     from tools import record_fixtures
 
     _stub_network(monkeypatch)
-    fixtures = REPO_ROOT / "tests" / "fixtures"
-    sideways = REPO_ROOT / "tools" / ".." / "tests" / "fixtures" / "recorded" / "clean"
+    fake_repo = _relocated_repo(tmp_path, monkeypatch)
+    fixtures = fake_repo / "tests" / "fixtures"
+    sideways = fake_repo / "tools" / ".." / "tests" / "fixtures" / "recorded" / "clean"
     before = _tree_listing(fixtures)
 
     with pytest.raises(record_fixtures.RecorderError) as excinfo:
