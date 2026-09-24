@@ -434,44 +434,100 @@ def capture_half(client, half, out_root, write):
     return files, statuses
 
 
+# A resolved Windows path is accepted only on a LOCAL DRIVE LETTER: "C:" or its
+# extended-length form "\\?\C:". Everything else - "\\server\share", "\\?\UNC\...",
+# "\\.\..." - is refused outright, never rewritten into something comparable.
+_LOCAL_DRIVE = re.compile(r"(?:\\\\\?\\)?[A-Za-z]:")
+
+
 def _canonical(path: Path) -> Path:
-    """One canonical spelling of a location, for COMPARISON only - never to open a file.
+    """Resolve ``path`` THROUGH THE FILESYSTEM, and refuse anything not provably local.
 
-    ``resolve()`` alone was not enough. Windows has several prefixes that switch the path
-    PARSER without naming a different place: ``\\\\?\\`` (extended-length, turns the Win32
-    parser off), ``\\\\.\\`` (device namespace) and ``\\\\?\\UNC\\`` (a share in that same
-    namespace). ``Path.resolve()`` KEEPS them, so the prefixed spelling of a directory
-    compared UNEQUAL to its plain spelling while both named the same bytes on disk. Probed
-    on this machine 2026-09-22: a write through ``\\\\?\\<dir>`` lands at ``<dir>``, and
-    ``Path("\\\\?\\<dir>").exists()`` is True.
+    The 2026-09-22 version rewrote prefixes as strings and then compared strings. That was
+    decorative for the whole share family: measured 2026-09-24 on this machine, 13 of 31
+    spellings that ``os.path.samefile`` says ARE the fixture root passed the guard -
+    ``\\\\localhost\\C$\\...``, ``\\\\127.0.0.1\\C$\\...``, the machine's own hostname, the
+    IPv6 loopback literal, ``\\\\?\\UNC\\...``, ``\\\\.\\UNC\\...``, ``\\\\?\\Volume{guid}\\...``
+    and ``\\\\?\\GLOBALROOT\\Device\\HarddiskVolumeN\\...`` - and a write through each landed at
+    the plain path. No string rule can enumerate every name the OS has for one directory.
 
-    The fix is to NORMALISE BOTH SIDES to one spelling, symmetrically, rather than to add a
-    special case for the one prefix that was found. A special case closes exactly one hole;
-    normalising closes the family, so the next prefix in it cannot reopen the guard quietly.
+    So the location is asked of the OS: ``os.path.realpath`` opens the deepest existing
+    component and reads its final path back (junctions, symlinks, 8.3 names, case, volume
+    GUIDs and device paths all collapse to the drive-letter form). A share spelling does NOT
+    collapse - realpath hands back ``\\\\server\\share`` or ``\\\\?\\UNC\\...`` - and a path the
+    guard cannot place on a local drive is REFUSED, whether or not it points into the tree.
     """
-    text = os.fspath(path)
-    for unc_prefix in ("\\\\?\\UNC\\", "\\\\.\\UNC\\"):
-        if text[: len(unc_prefix)].upper() == unc_prefix.upper():
-            text = "\\\\" + text[len(unc_prefix) :]
-            break
-    else:
-        for prefix in ("\\\\?\\", "\\\\.\\"):
-            if text[: len(prefix)] == prefix:
-                text = text[len(prefix) :]
-                break
-    return Path(os.path.normpath(text)).resolve()
+    try:
+        resolved = os.path.realpath(os.fspath(path))
+    except (OSError, ValueError) as exc:
+        raise RecorderError(
+            "REFUSING TO WRITE: " + str(path) + " could not be resolved through the "
+            "filesystem (" + repr(exc) + "), so it cannot be proven outside the fixture tree."
+        ) from exc
+    if os.name == "nt" and not _LOCAL_DRIVE.fullmatch(os.path.splitdrive(resolved)[0]):
+        raise RecorderError(
+            "REFUSING TO WRITE: " + str(path) + " resolves to " + resolved + ", which is a "
+            "network-share or device path, not a local drive-letter path. A share can be the "
+            "same disk as the shipped fixtures under another name (\\\\localhost\\C$ is), so "
+            "the fixture guard refuses every such path. Pass a local drive-letter --out."
+        )
+    return Path(resolved)
 
 
 def _is_inside(path: Path, root: Path) -> bool:
-    """True when ``path`` IS ``root`` or lives anywhere under it.
+    """True when ``path`` IS ``root`` or lives anywhere under it - decided by FILE IDENTITY.
 
-    Both sides go through ``_canonical`` first, so a relative ``--out``, a ``..`` segment, a
-    different drive-letter case, a symlink, an NTFS junction or a Windows path-parser prefix
-    cannot walk into the fixture tree sideways.
+    ``path`` usually does not exist yet (the recorder creates it), so it cannot itself be
+    ``samefile``-d. The decision is taken on its existing ancestors instead: every component
+    below the deepest existing one will be created fresh by ``mkdir(parents=True)``, so the
+    path is inside ``root`` exactly when one of its EXISTING ancestors (or the path itself)
+    is the same directory as ``root`` - same volume and same file id (``st_dev``/``st_ino``),
+    which is what ``os.path.samefile`` compares. No spelling of ``root`` can change its id.
+
+    FAIL CLOSED, by raising ``RecorderError``, whenever the answer cannot be proven: the
+    path or the root resolves to a share or device (``_canonical``), the root cannot be
+    stat'ed, an ancestor exists but cannot be stat'ed, or no ancestor exists at all. A false
+    refusal costs a re-run with another ``--out``; a false accept overwrote a tracked fixture
+    in the first red run of this guard.
     """
     resolved = _canonical(path)
     root_resolved = _canonical(root)
-    return resolved == root_resolved or root_resolved in resolved.parents
+    try:
+        root_stat = os.stat(root_resolved)
+    except OSError as exc:
+        raise RecorderError(
+            "REFUSING TO WRITE: the protected fixture root " + str(root) + " cannot be "
+            "stat'ed (" + repr(exc) + "), so no --out can be proven outside it."
+        ) from exc
+    root_id = (root_stat.st_dev, root_stat.st_ino)
+
+    probe = os.fspath(resolved)
+    found_existing = False
+    while True:
+        try:
+            probe_stat = os.stat(probe)
+        except (FileNotFoundError, NotADirectoryError):
+            pass  # not created yet: it will be created UNDER the next existing ancestor
+        except OSError as exc:
+            raise RecorderError(
+                "REFUSING TO WRITE: " + probe + " (an ancestor of --out " + str(path) + ") "
+                "exists but cannot be stat'ed (" + repr(exc) + "), so --out cannot be "
+                "proven outside the fixture tree."
+            ) from exc
+        else:
+            found_existing = True
+            if (probe_stat.st_dev, probe_stat.st_ino) == root_id:
+                return True
+        parent = os.path.dirname(probe)
+        if parent == probe:
+            break
+        probe = parent
+    if not found_existing:
+        raise RecorderError(
+            "REFUSING TO WRITE: no part of " + str(path) + " exists on disk, so it cannot be "
+            "placed relative to the fixture tree."
+        )
+    return False
 
 
 def main(argv=None):
