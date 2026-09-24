@@ -614,6 +614,37 @@ def main():
         },
     )
 
+    # A5b - a drift that ONLY the DEBIT half of the L2 counters-vs-replay comparison can see.
+    # A5 moves a single postedCredits counter, so it is caught by the system-wide net (L3) as
+    # well; until 2026-09-22 nothing in the corpus isolated the debit half, and the 2026-09-20
+    # mutation sweep showed it could be deleted (mutant M1d) with the whole suite still green.
+    # Moving TWO postedDebits counters in opposite directions keeps the net at zero, so L3, L1
+    # and the no-overdraft floor all stay silent and the debit leg is the only thing left.
+    debit_only = {aid: dict(c) for aid, c in counters.items()}
+    debit_only[1]["postedDebits"] -= 1000  # external:funding claims 1000 less than it paid
+    debit_only[2]["postedDebits"] += 1000  # wallet:ana claims 1000 more than it spent
+    write_json(
+        adv / "counters_debit_leg_only_drift.json",
+        {
+            "case": "counters_debit_leg_only_drift",
+            "expected_violation": "conservation",
+            "why": (
+                "ONLY the DEBIT half of the L2 counters-vs-replay comparison can catch this."
+                " The two postedDebits counters are moved 1000 in opposite directions, so the"
+                " system-wide net still sums to zero (L3 stays silent), every postedCredits"
+                " counter still agrees with the replay (the CREDIT half of L2 stays silent),"
+                " every entry still balances leg-for-leg (L1 stays silent) and no account"
+                " crosses its floor (no-overdraft stays silent). Before 2026-09-22 no fixture"
+                " isolated this leg: the 2026-09-20 mutation sweep deleted the debit"
+                " comparison (mutant M1d) and all 210 tests stayed green."
+            ),
+            "accounts": account_views(debit_only),
+            "account_id_by_address": {address: aid for aid, address, _a, _n in ACCOUNTS},
+            "allow_negative_by_address": allow_map,
+            "postings": postings,
+        },
+    )
+
     # A6 - the trap case: a clean corpus that must NOT fire anything.
     write_json(
         adv / "clean_must_not_fire.json",

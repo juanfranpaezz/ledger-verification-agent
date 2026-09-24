@@ -69,6 +69,39 @@ DEFAULT_ALLOWLIST = (
 # Classes that CLEAR a match. Anything else flags.
 CLEARING_CLASSES = ("accurate", "correction", "honest-adjacency", "internal-discussion")
 
+# --- O4: the evidence field is ENFORCED, not decorative ------------------------------ #
+# Until 2026-09-22 ``evidence`` was free text nobody read: an entry with NO evidence at all
+# cleared a line exactly as well as one that cited its artifact, so the allowlist could wave
+# anything through and the reviewer had no mechanical trace of why. An entry of a CLEARING
+# class must now carry evidence or it does not clear - it falls to UNCLASSIFIED, which fails
+# the run. A FLAGGING class is unaffected: it counts against the criterion either way.
+#: Minimum length, after whitespace normalisation, for evidence to count as written at all.
+#: A FLOOR, not a proof of quality - see the honest limit in ``evidence_is_sufficient``.
+MIN_EVIDENCE_CHARS = 12
+#: Exact (case-folded, punctuation-stripped) strings that are a placeholder, never evidence.
+EVIDENCE_PLACEHOLDERS = frozenset(
+    {"", "todo", "tbd", "na", "n a", "none", "ok", "yes", "no", "obvious", "see above", "x", "?"}
+)
+
+
+def evidence_is_sufficient(entry) -> bool:
+    """True when a CLEARING entry carries evidence that was actually written.
+
+    HONEST LIMIT, stated because an unstated one is how an instrument goes inert: this
+    checks that evidence EXISTS and is not a placeholder. It does NOT verify that the
+    sentence is true, nor that the artifact it cites says what it claims - a determined
+    author can still write a plausible line. What it removes is the silent case: clearing
+    with nothing at all, which is what O4 was raised about. An entry of a FLAGGING class is
+    not subject to this, since it does not clear anything.
+    """
+    if entry.get("class") not in CLEARING_CLASSES:
+        return True
+    text = " ".join(str(entry.get("evidence", "")).split())
+    stripped = "".join(ch if ch.isalnum() else " " for ch in text.lower())
+    if " ".join(stripped.split()) in EVIDENCE_PLACEHOLDERS:
+        return False
+    return len(text) >= MIN_EVIDENCE_CHARS
+
 
 def normalise_line(text: str) -> str:
     """Whitespace-insensitive, case-preserving. Reformatting must not silently re-clear."""
@@ -186,6 +219,17 @@ def classify(matches, allowlist: dict):
             record["evidence"] = "outward file, no allowlist entry pinned to this exact line text"
             unclassified.append(record)
             continue
+        if not evidence_is_sufficient(entry):
+            # O4: a clearing class with no written evidence does NOT clear. Fail closed, and
+            # say which entry has to be re-judged rather than dropping it quietly.
+            record["class"] = "UNCLASSIFIED"
+            record["evidence"] = (
+                "allowlist entry of clearing class " + repr(entry.get("class"))
+                + " carries no usable evidence (needs >= " + str(MIN_EVIDENCE_CHARS)
+                + " written characters, not a placeholder), so it cannot clear this line"
+            )
+            unclassified.append(record)
+            continue
         record["class"] = entry["class"]
         record["evidence"] = entry.get("evidence", "")
         record["note"] = entry.get("note", "")
@@ -216,6 +260,10 @@ def report(cleared, flagged, unclassified, corpus_root: Path, scope: str, engine
     for record in unclassified:
         print("UNCLASSIFIED " + record["path"] + ":" + str(record["line"]))
         print("          " + record["excerpt"])
+        # WHY it is unclassified. Without this an entry rejected for missing evidence looks
+        # identical to a line nobody ever classified, and the operator cannot act on it.
+        if record.get("evidence"):
+            print("          evidence: " + record["evidence"])
     remaining = len(flagged) + len(unclassified)
     print("")
     print("false_python_ledgermind_sentences: " + str(remaining))

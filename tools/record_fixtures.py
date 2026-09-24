@@ -50,8 +50,28 @@ like a server bug.
 
 Usage::
 
-    py -m tools.record_fixtures                       # record into tests/fixtures/recorded
+    py -m tools.record_fixtures --out <dir>           # READ-ONLY: capture the ledger as found
     py -m tools.record_fixtures --dry-run             # probe the stack, write nothing
+    py -m tools.record_fixtures --destructive-reset-and-tamper
+                                                      # TRUNCATEs the target ledger, re-seeds the
+                                                      # canned demo, tampers it, writes both halves
+
+DEFAULT BEHAVIOUR CHANGED 2026-09-22, on the owner's explicit authorisation. Until that date
+this tool ALWAYS opened with ``POST /api/demo/reset``, which TRUNCATEs the ledger; it silently
+destroyed a live 8-posting ledger during the first end-to-end run, and it is why a "recorded"
+corpus could only ever contain the canned 5-transfer demo and never real traffic. The two
+mutating calls (``/api/demo/reset`` and ``/api/demo/tamper``) are now BOTH behind
+``--destructive-reset-and-tamper``, default OFF. The default run mutates nothing and captures
+whatever is on the ledger, which is what makes real activity recordable at all; it produces a
+CLEAN half only, marks the corpus ``ac_0_2_eligible: false``, and refuses to write into the
+shipped corpus directory so a half capture can never replace the two-half ground truth.
+
+THE WRITE REFUSAL COVERS THE WHOLE FIXTURE TREE (widened 2026-09-22, residual A3). It is not
+keyed to ``tests/fixtures/recorded`` any more: NO run writes anywhere under
+``tests/fixtures/`` - not into ``derived_from_source``, not into a fresh subdirectory - with
+exactly one exception, ``--destructive-reset-and-tamper`` with the default ``--out``, which
+is the documented way the canned two-half corpus is regenerated. The refusal is raised before
+any HTTP call, so a mis-invocation cannot touch the ledger either.
 
 Exit 0 means a corpus was written and every pre-write assertion held.
 """
@@ -60,6 +80,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -70,6 +91,13 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RECORDED_ROOT = REPO_ROOT / "tests" / "fixtures" / "recorded"
+# EVERY shipped fixture, not just the recorded corpus. The write refusal below used to be
+# keyed to RECORDED_ROOT alone, so `--out <repo>/tests/fixtures/derived_from_source` would
+# have dropped a captured half INSIDE the shipped derived corpus (2026-09-22 adversarial
+# verification, residual A3). A capture is live data from whatever BASE_URL points at; a
+# fixture is ground truth that tests assert against. Live data must never land on top of
+# ground truth, in ANY subdirectory of it.
+FIXTURES_ROOT = REPO_ROOT / "tests" / "fixtures"
 
 BASE_URL = "http://localhost:8080"
 LEDGERMIND_REPO = "C:/me/MCPs finance 1/ledgermind"
@@ -406,24 +434,130 @@ def capture_half(client, half, out_root, write):
     return files, statuses
 
 
+def _canonical(path: Path) -> Path:
+    """One canonical spelling of a location, for COMPARISON only - never to open a file.
+
+    ``resolve()`` alone was not enough. Windows has several prefixes that switch the path
+    PARSER without naming a different place: ``\\\\?\\`` (extended-length, turns the Win32
+    parser off), ``\\\\.\\`` (device namespace) and ``\\\\?\\UNC\\`` (a share in that same
+    namespace). ``Path.resolve()`` KEEPS them, so the prefixed spelling of a directory
+    compared UNEQUAL to its plain spelling while both named the same bytes on disk. Probed
+    on this machine 2026-09-22: a write through ``\\\\?\\<dir>`` lands at ``<dir>``, and
+    ``Path("\\\\?\\<dir>").exists()`` is True.
+
+    The fix is to NORMALISE BOTH SIDES to one spelling, symmetrically, rather than to add a
+    special case for the one prefix that was found. A special case closes exactly one hole;
+    normalising closes the family, so the next prefix in it cannot reopen the guard quietly.
+    """
+    text = os.fspath(path)
+    for unc_prefix in ("\\\\?\\UNC\\", "\\\\.\\UNC\\"):
+        if text[: len(unc_prefix)].upper() == unc_prefix.upper():
+            text = "\\\\" + text[len(unc_prefix) :]
+            break
+    else:
+        for prefix in ("\\\\?\\", "\\\\.\\"):
+            if text[: len(prefix)] == prefix:
+                text = text[len(prefix) :]
+                break
+    return Path(os.path.normpath(text)).resolve()
+
+
+def _is_inside(path: Path, root: Path) -> bool:
+    """True when ``path`` IS ``root`` or lives anywhere under it.
+
+    Both sides go through ``_canonical`` first, so a relative ``--out``, a ``..`` segment, a
+    different drive-letter case, a symlink, an NTFS junction or a Windows path-parser prefix
+    cannot walk into the fixture tree sideways.
+    """
+    resolved = _canonical(path)
+    root_resolved = _canonical(root)
+    return resolved == root_resolved or root_resolved in resolved.parents
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="AC-0.2 recorder: capture the corpus from a running LedgerMind"
     )
     parser.add_argument("--dry-run", action="store_true", help="probe the stack and write nothing")
     parser.add_argument("--out", default=str(RECORDED_ROOT), help="corpus output directory")
+    parser.add_argument(
+        "--destructive-reset-and-tamper",
+        action="store_true",
+        dest="destructive",
+        help=(
+            "DESTROYS DATA ON THE TARGET LEDGER. Runs POST /api/demo/reset, which TRUNCATEs the "
+            "ledger tables and re-seeds the canned 5-transfer demo, and then POST /api/demo/tamper, "
+            "which edits a posting. This is the only way to produce the two-half AC-0.2 corpus. "
+            "Without it the recorder captures the ledger AS IT FINDS IT and never mutates it."
+        ),
+    )
     args = parser.parse_args(argv)
 
     out_root = Path(args.out)
     write = not args.dry_run
+    destructive = args.destructive
     client = RateLimitedClient()
 
     print("BASE_URL: " + BASE_URL)
     print("write: " + str(write))
+    print("destructive: " + str(destructive))
+
+    # A capture must never land on top of a SHIPPED FIXTURE. Two distinct dangers, one guard:
+    #  (a) the default corpus root in a non-destructive run: there IS no tampered half, so a
+    #      write would leave tests/fixtures/recorded/tampered/ stale beside a fresh clean/
+    #      half - two halves of two different ledgers, which is worse than either alone;
+    #  (b) ANY other path under tests/fixtures/: those files are the ground truth the suite
+    #      asserts against, and a capture is live data from whatever BASE_URL points at.
+    # (b) is the 2026-09-22 residual A3: the guard used to compare against RECORDED_ROOT only,
+    # so --out <repo>/tests/fixtures/derived_from_source was accepted. Exactly ONE write into
+    # tests/fixtures/ stays legal - regenerating the canned two-half corpus in its own
+    # directory with the destructive flag, which is the documented way that corpus is made.
+    if write and _is_inside(out_root, FIXTURES_ROOT):
+        regenerating_the_canned_corpus = (
+            destructive and out_root.resolve() == RECORDED_ROOT.resolve()
+        )
+        if not regenerating_the_canned_corpus:
+            detail = (
+                "the default output directory (" + str(RECORDED_ROOT) + ") holds the shipped "
+                "two-half corpus and a non-destructive run captures the CLEAN half only"
+                if out_root.resolve() == RECORDED_ROOT.resolve()
+                else str(out_root) + " is inside the shipped fixture tree ("
+                + str(FIXTURES_ROOT) + "), whose files are the ground truth the test suite "
+                "asserts against"
+            )
+            raise RecorderError(
+                "REFUSING TO WRITE: " + detail + ". Pass --out <a directory outside "
+                + str(FIXTURES_ROOT) + "> to capture this ledger, or "
+                "--destructive-reset-and-tamper with the default --out to regenerate the full "
+                "canned corpus (that TRUNCATEs the target ledger)."
+            )
 
     # 1. Reset to the clean demo scenario, through the app's own endpoint.
-    client.post_json("/api/demo/reset")
-    print("reset: 200")
+    #
+    # *** DESTRUCTIVE. THIS TRUNCATES THE LIVE LEDGER. ***
+    # POST /api/demo/reset does not "reset the recorder": it TRUNCATEs the ledger tables of
+    # whatever LedgerMind BASE_URL points at and re-seeds the canned 5-transfer demo. Two
+    # consequences, both measured on 2026-09-22 during the first end-to-end run against a
+    # real Docker LedgerMind:
+    #   (a) it SILENTLY DESTROYED a live 8-posting ledger that had just been built by hand;
+    #   (b) it means this recorder can only ever capture the canned demo scenario - real
+    #       activity on the target ledger is wiped before a single byte is read, so a
+    #       "recorded" corpus can never contain concurrent or interleaved traffic (which is
+    #       exactly the condition the O1 chain-order fix was written for).
+    # --dry-run does NOT protect you: it only suppresses WRITING THE FIXTURE FILES; this
+    # call runs either way. NEVER point BASE_URL at a ledger whose contents matter.
+    # SINCE 2026-09-22 IT IS OPT-IN, behind --destructive-reset-and-tamper, default OFF. The
+    # behaviour change was authorised by the owner after it was recommended and NOT applied in
+    # the first pass; see the coder handoff of 2026-09-22. The warning above stays exactly
+    # where it is, because someone will pass the flag without understanding it.
+    if destructive:
+        client.post_json("/api/demo/reset")
+        print("reset: 200 (DESTRUCTIVE: the target ledger was TRUNCATEd and re-seeded)")
+    else:
+        print(
+            "reset: SKIPPED (non-destructive default) - POST /api/demo/reset was NOT sent and "
+            "the target ledger was NOT truncated. Capturing it as found."
+        )
 
     # 2. Chain completeness BEFORE anything is written.
     complete, detail = wait_for_chain_complete(client)
@@ -437,17 +571,27 @@ def main(argv=None):
     clean_files, clean_status = capture_half(client, "clean", out_root, write)
     print("clean half captured: " + str(len(clean_files)) + " files")
 
-    # 3. The planted defect comes from HIS code, not from us.
-    client.post_json("/api/demo/tamper")
-    print("tamper: 200")
+    # 3. The planted defect comes from HIS code, not from us. ALSO DESTRUCTIVE: /api/demo/tamper
+    # edits a posting on the target ledger, so a run that promises not to destroy anything
+    # cannot send it either. Gated on the same flag, so ONE flag means "this run may mutate the
+    # ledger" and its absence means "this run only reads".
+    tampered_files, tampered_status, verify_after = {}, {}, None
+    if destructive:
+        client.post_json("/api/demo/tamper")
+        print("tamper: 200")
 
-    stable, verify_after = wait_for_stable_verify(client)
-    print("tampered_verify_stable: " + str(stable) + "  " + json.dumps(verify_after))
-    if not stable:
-        raise RecorderError("REFUSING TO WRITE: the tampered verify response never stabilised")
+        stable, verify_after = wait_for_stable_verify(client)
+        print("tampered_verify_stable: " + str(stable) + "  " + json.dumps(verify_after))
+        if not stable:
+            raise RecorderError("REFUSING TO WRITE: the tampered verify response never stabilised")
 
-    tampered_files, tampered_status = capture_half(client, "tampered", out_root, write)
-    print("tampered half captured: " + str(len(tampered_files)) + " files")
+        tampered_files, tampered_status = capture_half(client, "tampered", out_root, write)
+        print("tampered half captured: " + str(len(tampered_files)) + " files")
+    else:
+        print(
+            "tamper: SKIPPED (non-destructive default) - POST /api/demo/tamper was NOT sent, so "
+            "this corpus has a CLEAN half only and is NOT AC-0.2 eligible."
+        )
 
     # 4. Zero-429 assertion over everything that was saved.
     saved_statuses = {}
@@ -467,11 +611,24 @@ def main(argv=None):
 
     meta = {
         "corpus_kind": "recorded",
-        "ac_0_2_eligible": True,
+        # The corpus declares WHICH mode produced it. A clean-half-only capture that claimed
+        # AC-0.2 eligibility would be exactly the kind of false green this repo exists to stop.
+        "capture_mode": "destructive-reset-and-tamper" if destructive else "as-found-read-only",
+        "ac_0_2_eligible": bool(destructive),
         "ac_0_2_reason": (
-            "Captured from a RUNNING LedgerMind demo stack. The tampered half comes from a real "
-            "POST /api/demo/tamper against that stack, exactly as manifest section 2.6 requires; "
-            "nothing here was computed or hand-edited."
+            (
+                "Captured from a RUNNING LedgerMind demo stack. The tampered half comes from a "
+                "real POST /api/demo/tamper against that stack, exactly as manifest section 2.6 "
+                "requires; nothing here was computed or hand-edited."
+            )
+            if destructive
+            else (
+                "NOT ELIGIBLE. This run captured the ledger AS FOUND and mutated nothing: no "
+                "POST /api/demo/reset and no POST /api/demo/tamper were sent, so there is a "
+                "CLEAN half only and no second verdict. Re-run with "
+                "--destructive-reset-and-tamper to produce an AC-0.2 corpus (it TRUNCATEs the "
+                "target ledger)."
+            )
         ),
         "recorded_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "base_url": BASE_URL,

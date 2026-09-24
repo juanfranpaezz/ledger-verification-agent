@@ -272,6 +272,40 @@ def verify_checkpoint(
         detail="algorithm=" + checkpoint.algorithm + " headHash=" + checkpoint.head_hash,
     )
 
+    # FAIL-CLOSED ON A KEY THIS CHECKER CANNOT READ (decision taken 2026-09-22).
+    # The algorithm term further down is narrow on purpose: it fires only when the key PARSED
+    # and its OID disagrees with the declared name, because "we could not read this key" is not
+    # evidence of forgery. That narrowness is right and it stays. What was wrong was what
+    # happened next: execution fell through to the backend, and a permissive backend answering
+    # True produced status=VERIFIED over key bytes this checker never managed to parse - with
+    # the declared algorithm unchecked, because the only term that checks it needs the OID the
+    # parse failed to produce. A checker that cannot read the key has not verified anything, and
+    # saying VERIFIED there claims more than was proven. So: UNVERIFIED, stated plainly, before
+    # any backend runs. UNVERIFIED and never INVALID - "unreadable" must not become "forged",
+    # which is the opposite over-firing mistake. Only INVALID gates the verdict
+    # (deterministic_verifier.check_checkpoint_signature, H4), so this cannot manufacture a
+    # TAMPERED finding; what it does is stop the run from reporting a pass, and on the CLI
+    # verify_report turns OK + UNVERIFIED into exit 2 (INCOMPLETE) instead of exit 0.
+    if findings.key_algorithm_oid is None:
+        return SignatureReport(
+            status=SIGNATURE_UNVERIFIED,
+            algorithm=checkpoint.algorithm,
+            chain_seq=checkpoint.chain_seq,
+            head_hash=checkpoint.head_hash,
+            backend="none",
+            reason=(
+                "the public key carried by the checkpoint row does NOT parse as a DER "
+                "SubjectPublicKeyInfo, so this checker could not read the key the signature "
+                "would have to close under. Nothing was cryptographically verified, and the "
+                "declared algorithm (" + checkpoint.algorithm + ") could not be checked against "
+                "the key's own OID because there is no OID to check it against. This is NOT "
+                "evidence of tamper and it is NOT a pass: a checker that cannot read the key has "
+                "verified nothing. The parse failure is named in the structural problems below."
+            ),
+            structural=findings.as_dict(),
+            citations=(citation,),
+        )
+
     resolved = backend if backend is not None else default_backend()
     if resolved is None:
         return SignatureReport(
@@ -310,18 +344,46 @@ def verify_checkpoint(
             citations=(citation,),
         )
 
+    # THE ALGORITHM COLUMN IS INSIDE THE VERIFICATION LOOP, not a label beside it (open list
+    # 2026-09-20, item 4). LedgerMind folds exactly this term into signatureValid:
+    #     JournalCheckpointService.signalsFor, lines 149-150 of the Java working tree
+    #     boolean algorithmMatches = signer.algorithm().equals(cp.getAlgorithm());
+    #     boolean signatureValid   = algorithmMatches && signer.verify(msg, sig, key);
+    # and audit() (line 134) makes !signatureValid a TAMPERED verdict. Before this fold the
+    # Python reported the disagreement as a structural note and returned VERIFIED / OK, i.e.
+    # it passed a checkpoint its own subject calls tampered: an UNDER-firing divergence.
+    # NARROW ON PURPOSE - it fires only when the key PARSED and its OID disagrees with the
+    # declared name, so a corpus with placeholder key material cannot be flipped to INVALID by
+    # this term (that would be the over-firing direction). Since 2026-09-22 a key that does not
+    # parse never reaches this line at all: the fail-closed gate above returns UNVERIFIED before
+    # any backend runs, because leaving an unreadable key to "the structural plane" still let a
+    # permissive backend report VERIFIED with this term silently inert.
+    algorithm_disagrees = (
+        findings.key_algorithm_oid is not None and not findings.key_algorithm_matches_declared
+    )
+    if valid and algorithm_disagrees:
+        reason = (
+            "the ML-DSA signature closes over the message, but the DECLARED algorithm does not "
+            "agree with the key's own OID. LedgerMind folds algorithmMatches into signatureValid "
+            "(JournalCheckpointService.java:149-150), so its own audit() calls this tampered and "
+            "so does this verifier: a rewritten algorithm column would otherwise print a false "
+            "scheme over a real signature."
+        )
+    elif valid:
+        reason = (
+            "the signature closes under the key the checkpoint itself carries: message INTEGRITY, "
+            "NOT signer authenticity - proving WHO signed needs a key anchored outside the DB"
+        )
+    else:
+        reason = "the signature does NOT close under the key the checkpoint carries"
+
     return SignatureReport(
-        status=SIGNATURE_VERIFIED if valid else SIGNATURE_INVALID,
+        status=SIGNATURE_VERIFIED if (valid and not algorithm_disagrees) else SIGNATURE_INVALID,
         algorithm=checkpoint.algorithm,
         chain_seq=checkpoint.chain_seq,
         head_hash=checkpoint.head_hash,
         backend=getattr(resolved, "name", type(resolved).__name__),
-        reason=(
-            "the signature closes under the key the checkpoint itself carries: message INTEGRITY, "
-            "NOT signer authenticity - proving WHO signed needs a key anchored outside the DB"
-            if valid
-            else "the signature does NOT close under the key the checkpoint carries"
-        ),
+        reason=reason,
         structural=findings.as_dict(),
         citations=(citation,),
     )

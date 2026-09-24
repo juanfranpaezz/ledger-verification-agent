@@ -499,6 +499,22 @@ def check_hash_chain_continuity(
     # backend that failed structurally) is "could not verify", which is not evidence of
     # tamper and never becomes a violation. (Open-list finding O3, 2026-09-17.)
     if signature is not None and signature.status == SIGNATURE_INVALID:
+        # WHICH term of signatureValid failed. The Java folds algorithmMatches into the same
+        # boolean (JournalCheckpointService.java:149-150), so both arrive here under one code -
+        # but a rewritten algorithm column is a different attack from a rewritten signature and
+        # the operator must be told which one this is.
+        structural = dict(signature.structural or {})
+        algorithm_is_the_cause = (
+            structural.get("key_algorithm_oid") is not None
+            and structural.get("key_algorithm_matches_declared") is False
+        )
+        cause = (
+            " CAUSE: the DECLARED algorithm (" + str(structural.get("declared_algorithm"))
+            + ") disagrees with the key's own OID (" + str(structural.get("key_algorithm_oid"))
+            + "): the algorithm column was rewritten while signature and key stayed intact."
+            if algorithm_is_the_cause
+            else ""
+        )
         violations.append(
             Violation(
                 check=HASH_CHAIN_CONTINUITY,
@@ -506,9 +522,9 @@ def check_hash_chain_continuity(
                 message=(
                     "the checkpoint signature at chainSeq=" + str(signature.chain_seq)
                     + " does NOT close under the key the checkpoint carries (backend "
-                    + signature.backend + "): the signed head, the signature or the key row was "
-                    "rewritten. LedgerMind's own audit() reports this as tampered, and so does "
-                    "this verifier."
+                    + signature.backend + "): the signed head, the signature, the key row or "
+                    "the declared algorithm was rewritten. LedgerMind's own audit() reports "
+                    "this as tampered, and so does this verifier." + cause
                 ),
                 citations=signature.citations
                 or (

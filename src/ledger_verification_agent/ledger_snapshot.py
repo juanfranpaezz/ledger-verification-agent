@@ -43,6 +43,61 @@ ADVERSARIAL_DIR = DERIVED_CORPUS / "adversarial"
 DB_READ_ONLY = "db-select-read-only"
 
 
+class MalformedSnapshotError(ValueError):
+    """The corpus carries a value the LIVE ledger cannot represent, so no verdict is computed.
+
+    A ``ValueError`` subclass on purpose: ``tools/verify_report.py`` already catches
+    ``ValueError`` around the load and turns it into ``EXIT_TOOL_ERROR``, so the shipped CLI
+    fails CLOSED with a named cause instead of printing a verdict.
+    """
+
+
+def _allow_negative_state(
+    raw: Mapping[str, object] | dict,
+    key: str,
+    address: str,
+    source: str,
+) -> bool | None:
+    """THREE states, and a fourth outcome that is a REFUSAL rather than a fourth state.
+
+    * the key is absent, or its value is JSON ``null`` -> ``None`` = UNDECLARED. This is a
+      real transport state: the derived corpus genuinely does not carry the column for some
+      addresses, and guessing ``False`` invents a floor of 0 on a legally-negative account.
+    * a JSON boolean -> that boolean.
+    * ANYTHING ELSE -> ``MalformedSnapshotError``, by name, naming the address and the type.
+
+    WHY A REFUSAL AND NOT "UNDECLARED" (the judgment call, taken from the Java, not from
+    convenience). In the live system the field is ``allow_negative BOOLEAN NOT NULL DEFAULT
+    FALSE`` (V1__create_ledger_core.sql:39), read into a PRIMITIVE ``boolean``
+    (Account.java:48-49, ``updatable = false``), and used verbatim inside the DB's own
+    no-overdraft CHECK (V1__create_ledger_core.sql:57-59). There is NO representable
+    non-boolean value: a string, a number, a list or an object cannot come out of that column
+    through any capture path. So a non-boolean does not mean "the corpus is silent about the
+    floor" - it means the snapshot is corrupt or was rewritten, which is exactly the event
+    this verifier exists to detect. Mapping it to UNDECLARED would let an attacker DOWNGRADE
+    the no-overdraft leg to a soft "no data" note by changing a type; mapping it to a boolean
+    (the old ``bool(v)``) let the JSON string ``"false"`` delete the account's floor outright
+    while the loader still reported ``floor_is_declared=True``. Only a hard refusal cannot be
+    used to disarm the checker quietly.
+    """
+    if key not in raw:
+        return None
+    value = raw[key]
+    if value is None:
+        return None
+    # bool BEFORE int: in Python ``isinstance(True, int)`` is True, so the order is load-bearing.
+    if isinstance(value, bool):
+        return value
+    raise MalformedSnapshotError(
+        "REFUSED: account " + repr(address) + " declares " + key + " as a "
+        + type(value).__name__ + " (" + repr(value) + "), and the ledger cannot represent "
+        "that: allow_negative is BOOLEAN NOT NULL (V1__create_ledger_core.sql:39) read into a "
+        "primitive boolean (Account.java:48-49). A non-boolean is a corrupt or rewritten "
+        "snapshot, not a ledger state - coercing it would silently arm or disarm the "
+        "no-overdraft floor. Source: " + source
+    )
+
+
 @dataclass(frozen=True)
 class DatasetSource:
     """Where one dataset comes from, and what would serve it over the wire."""
@@ -236,8 +291,13 @@ def load_recorded(half: str, root: Path | None = None) -> LedgerSnapshot:
             pending_debits=int(row.get("pendingDebits", 0)),
             # THREE-STATE, never guessed (open-list finding O2, 2026-09-17): a JSON null or a
             # missing key is "undeclared" (None), not a floor of 0. bool(None) was the guess.
-            allow_negative=(
-                None if row.get("allowNegative") is None else bool(row["allowNegative"])
+            # A NON-BOOLEAN is refused by name (open list 2026-09-20, item 2): bool("false")
+            # was True, which deleted the account's floor while still reporting it declared.
+            allow_negative=_allow_negative_state(
+                row,
+                "allowNegative",
+                str(row["address"]),
+                "recorded/" + half + "/postings_and_hashes.json",
             ),
             reported_balance=account_views.get(str(row["address"])),
             pending_debits_assumed="pendingDebits" not in row,
@@ -296,7 +356,13 @@ def load_adversarial(case: str, root: Path | None = None) -> LedgerSnapshot:
     postings = tuple(_posting_from(item) for item in raw.get("postings", []))
     links = tuple(_link_from(item) for item in raw.get("postingHashes", []))
 
-    allow_negative = {str(k): bool(v) for k, v in raw.get("allow_negative_by_address", {}).items()}
+    # SAME three-state rule as load_recorded, and the same named refusal. Until 2026-09-22 this
+    # line was a bare ``bool(v)``: a JSON null became False here, i.e. an INVENTED floor of 0 on
+    # `py -m tools.verify_report --corpus adversarial --case X`, which is a live verdict path.
+    declared = raw.get("allow_negative_by_address", {})
+    allow_negative = {
+        str(k): _allow_negative_state(declared, k, str(k), rel) for k in declared
+    }
     account_ids = {str(k): int(v) for k, v in raw.get("account_id_by_address", {}).items()}
     accounts: list[AccountRow] = []
     for address, row in raw.get("accounts", {}).items():

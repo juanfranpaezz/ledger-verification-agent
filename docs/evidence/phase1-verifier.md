@@ -216,3 +216,55 @@ Regression guards: `tests/test_verifier_open_list_o1_o5_2026_09_19.py` (16 tests
 88db264, all GREEN after). O4 (honesty-sweep allowlist evidence unenforced) is NOT fixed here.
 Evidence and both-outcome runs: `meta/cache/_coder-ledgermind-phase1-o1-o3-fixes-2026-09-19-1430.md`
 in the project-docs repo. This is builder evidence, not an independent verdict.
+
+## Correction 2026-09-22 - revised open list items 1-7, plus the live-ledger findings A1/A2/A3
+
+APPENDED, nothing above edited. One sentence above is now narrowed and none is withdrawn.
+
+* THE `audit()` EQUIVALENCE IS PARTIAL, and the README now says so. H4 provably cannot catch an
+  attacker who rewrites the postings, re-chains them and RE-SIGNS the head with their own key: the
+  public key travels in the row and is anchored nowhere. That limit was already disclosed in
+  section 5 above and at runtime on every verdict; what was missing was the tension with the new
+  "same rule as audit()" claim. The disclosure above stands unweakened (open list item 3).
+* THE ALGORITHM COLUMN IS NOW INSIDE THE VERIFICATION LOOP (item 4). LedgerMind computes
+  `signatureValid = algorithmMatches && signer.verify(...)` (JournalCheckpointService.java:149-150,
+  confirmed by reading the Java, working tree over 872505f - the fold is an uncommitted change
+  there). A rewritten `algorithm` column with signature and key intact used to give VERIFIED / OK
+  here while the Java said TAMPERED. It now gives INVALID / TAMPERED, naming the algorithm as the
+  cause. Narrow on purpose: it fires only when the key PARSES and its OID disagrees with the
+  declared name, so placeholder key material cannot be flipped to INVALID by it.
+* `allowNegative` IS THREE-STATE IN BOTH LOADERS, and a NON-BOOLEAN IS A NAMED REFUSAL (items 1-2).
+  `load_adversarial` still did `bool(v)`, so a JSON null became a floor of 0 on a live verdict path;
+  and in BOTH loaders a non-boolean coerced silently while `floor_is_declared` still read True - the
+  JSON string "false" deleted the account's floor outright. The refusal (not "undeclared") is taken
+  from the Java: `allow_negative` is `BOOLEAN NOT NULL` (V1__create_ledger_core.sql:39) read into a
+  primitive `boolean` (Account.java:48-49), so a non-boolean is a corrupt or rewritten snapshot, not
+  a state the ledger can hold. The shipped CLI fails closed on it (exit 3, named cause).
+* THE L2 DEBIT LEG HAS A FIXTURE (item 5): `adversarial/counters_debit_leg_only_drift.json`. Two
+  postedDebits counters moved 1000 in opposite directions, so L1, L3 and the no-overdraft floor all
+  stay silent and only the debit half of the counters-vs-replay comparison can catch it. The 2026-09-20
+  survivor mutant M1d (delete that half) now dies on 3 tests; before, the whole suite stayed green.
+* THE HONESTY-SWEEP ALLOWLIST NOW ENFORCES ITS EVIDENCE FIELD (item 7 / O4 - previously open). An
+  entry of a CLEARING class with blank, missing or placeholder evidence no longer clears: it is
+  reported UNCLASSIFIED with the reason and the run fails. HONEST LIMIT: this proves evidence was
+  WRITTEN, not that it is true - the text is not machine-checked against the artifact it cites.
+* THE SIGNATURE LEG COULD NOT GO RED ON THE DEFAULT COMMAND (live-ledger finding A1). Measured
+  2026-09-22 on a real Docker LedgerMind and reproduced here at 996de69: with one byte of the
+  signature flipped, `py -m tools.verify_report --corpus recorded --half clean` printed `verdict: OK`
+  and exited 0 on a machine with a working OpenSSL 3.5.5. The backend is now AUTO-SELECTED when
+  present, and when it genuinely is not the CLI exits 2 (INCOMPLETE), never 0. The verdict OBJECT is
+  unchanged: UNVERIFIED-SIGNATURE still never gates, because "could not verify" is not tamper.
+* `--corpus-root` VERIFIES A CORPUS OUTSIDE THE REPO (A2), so a live capture no longer needs a copy
+  of the repository around it.
+* `tools/record_fixtures.py` NOW DECLARES AT THE CALL SITE THAT `POST /api/demo/reset` TRUNCATES THE
+  TARGET LEDGER (A3). It destroyed a live 8-posting ledger on 2026-09-22 and it is why the recorder
+  can only ever capture the canned demo. `--dry-run` does NOT protect against it. Making it opt-in is
+  a behaviour change and was RECOMMENDED, not applied.
+
+Regression guards: `tests/test_open_list_close_2026_09_22.py` (47 tests, 33 RED at 996de69 before the
+fixes, all GREEN after; the 7 that were already green at 996de69 are the paired must-not-fire controls).
+Suite: 210 passed before this pass, 257 passed after, exit 0 both times, 0 skipped. No pre-existing test
+was modified, skipped, deleted or weakened. Evidence and both-outcome runs:
+`meta/cache/_coder-ledgermind-openlist-close-2026-09-22.md` in the project-docs repo. Open list item 8
+(an end-to-end run against a live LedgerMind) was handled by a separate agent, not here.
+This is builder evidence, not an independent verdict.

@@ -38,7 +38,8 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 ## Run what exists
 
 ```
-py -m pytest                                  # 194 tests, no network, no services
+py -m pytest                                  # 316 tests, no network, no services
+py -m tools.verify_report --corpus recorded --half clean --corpus-root <dir>  # a corpus outside the repo
 py -m tools.verify_report --corpus recorded --half clean      # exit 0, verdict OK
 py -m tools.verify_report --corpus recorded --half tampered   # exit 1, verdict TAMPERED
 py -m tools.fixture_report --corpus derived   # exits 1 on purpose: not an AC-0.2 corpus
@@ -69,6 +70,28 @@ and a check whose input is missing returns `NO_DATA` - never a silent pass. The
 top-level verdict is `OK`, `TAMPERED` or `INCOMPLETE`, and `INCOMPLETE` can never mask
 a violation.
 
+**What this checker covers, scoped exactly: SNAPSHOT-TIME checking, and nothing wider.**
+Its entire input is state LedgerMind has already persisted - postings, posting hashes,
+account counters, account views and the signed checkpoint. Over that state it checks more
+than the Java's own `audit()` does, which only walks the chain and the signature. But
+"more than `audit()` over a snapshot" is **not** "everything the Java system checks", and
+the difference is structural, not a gap someone forgot to fill: **an operation the ledger
+REFUSED leaves no snapshot behind.** There are no postings to read, no counters to replay
+and no chain link to recompute, so no snapshot-time checker - this one or any other - can
+see that the refusal happened, or that it was ever attempted.
+
+Concretely, this instrument does **not** cover the write-time rules LedgerMind enforces at
+the moment a transfer is submitted, and never will from a snapshot: **overdraft refusal,
+idempotency-key conflict, negative or zero amount, self-transfer, and replay of an already
+applied transfer.** (Those are LedgerMind's own write-path rules; this repository does not
+re-derive them from the Java source, and it never writes to that system.) Read the
+`no_overdraft` row above precisely: it proves no account *sits* below its floor, at rest and
+at every step of the replay. It does **not** prove the ledger *rejected* an overdraft
+attempt - a ledger that happily allowed one would look identical here if the resulting rows
+were then chained and signed consistently. Proving the write path holds needs a test that
+submits operations against a running ledger and reads the refusals; that is a different
+instrument from this one, and it does not exist in this repository.
+
 ```
 py -m tools.verify_report --corpus recorded --half tampered
     -> verdict TAMPERED, hash chain breaks at seq=5 after 4 intact links, exit 1
@@ -86,13 +109,70 @@ the reason, never a quiet "valid". What IS always checked without any library: t
 signed message is byte-for-byte the canonical string the Java builds, the public key
 parses as an X.509 SPKI whose OID is `2.16.840.1.101.3.4.3.18` (id-ml-dsa-65) and
 agrees with the declared algorithm, and the key and signature have the ML-DSA-65
-sizes. `--mldsa-openssl` opts in to an OpenSSL >= 3.5 CLI backend that does verify the
-signature for real; it is off by default so the verdict cannot change between machines.
+sizes.
+
+**A key this checker cannot parse is FAIL-CLOSED (added 2026-09-22).** If the public key in
+the checkpoint row is not a readable DER SubjectPublicKeyInfo, the report is
+`UNVERIFIED-SIGNATURE` with that stated as the reason, and the CLI exits `2` - even if a
+backend would have answered "valid". It used to fall through: a permissive backend could
+return True over key bytes that never parsed, the algorithm column then went unchecked
+(the term that checks it needs the key's OID, which the failed parse never produced), and
+the run reported `VERIFIED`. A checker that cannot read the key has verified nothing. It is
+`UNVERIFIED`, never `INVALID`: unreadable is not evidence of forgery, so it does not gate
+the verdict - it only refuses to call the run a pass.
+
+**Exit codes, and why `3` exists.** `0` verified, `1` TAMPERED, `2` INCOMPLETE (a verdict
+could not be completed - no usable backend, a missing checkpoint on a recorded corpus, an
+unreadable key), `3` tool error. Until 2026-09-22 a malformed capture - a `journal_checkpoint.json`
+holding `null`, for instance - raised an uncaught `TypeError` and the interpreter exited `1`,
+which in this tool means TAMPERED. A broken capture and a detected forgery are not the same
+event, and an operator reading exit codes could not tell them apart. Unreadable input is now
+`3` in every case; `1` is reserved for a verdict this tool actually reached.
+
+**The CLI auto-selects the OpenSSL >= 3.5 backend when it is present (changed 2026-09-22).**
+It used to be opt-in behind `--mldsa-openssl`, and that made the signature leg decorative on
+the default command: measured against a real Docker LedgerMind on 2026-09-22, a corpus with
+ONE byte of the signature flipped reported `verdict: OK` and exited `0` on a machine that had
+a working OpenSSL 3.5.5 installed. Now `py -m tools.verify_report` verifies the signature for
+real when it can, and when it genuinely cannot it exits `2` (INCOMPLETE) instead of `0` - the
+verdict object still reports `OK` with `UNVERIFIED-SIGNATURE`, because "could not verify" is
+not evidence of tamper, but the exit code a gate reads refuses to say pass. `--mldsa-openssl`
+now means *require* the backend: it errors out instead of degrading. The library-free
+in-process default is unchanged: this package still has zero runtime dependencies.
 
 When a backend does run and the signature does **not** close (`INVALID`), the verdict is
 `TAMPERED` and the CLI exits 1 - the same rule as LedgerMind's own `audit()`
 (`tampered = !intact || !signatureValid || !signedHeadStillInChain`). `UNVERIFIED-SIGNATURE`
-never changes the verdict or the exit code: "could not verify" is not evidence of tamper.
+never changes the verdict: "could not verify" is not evidence of tamper. It does change the
+exit code, to `2`, for the reason in the paragraph above.
+
+**A MISSING checkpoint is INCOMPLETE on a recorded corpus (added 2026-09-22).** Forging the
+signature always fails now; DELETING `journal_checkpoint.json` still exited `0` with a
+`NO-CHECKPOINT` note, so removing the evidence was cheaper than forging it - the same
+cannot-go-red shape, reached by removal. `--corpus recorded` now exits `2` when the file is
+absent, because the recorder always captures `/api/journal/checkpoint` and a recorded corpus
+without one is a stripped or broken capture. `--corpus adversarial` still exits `0`: those
+fixtures carry no checkpoint by construction, so nothing is missing and there is nothing to
+forge. The verdict object is untouched in both cases.
+
+That equivalence with `audit()` is **PARTIAL, and here is the attacker it cannot catch**:
+the public key travels in the checkpoint row itself and is anchored nowhere, so anyone with
+the database write access this verifier exists to detect can rewrite the postings, re-chain
+them, re-sign the new head **with their own key** and write that key into the row - and every
+leg, including this gate, goes green. It was reproduced on 2026-09-20 with a freshly generated
+ML-DSA-65 keypair. `signatureValid` here is message INTEGRITY, not signer authenticity; the
+limit is stated in full in `docs/evidence/phase1-verifier.md` (section 5) and printed at
+runtime on every verdict. Real non-repudiation needs a key anchored outside the database,
+which Phase 1 does not have.
+
+The **algorithm column IS inside the loop** (fixed 2026-09-22). LedgerMind computes
+`signatureValid = algorithmMatches && signer.verify(...)` (`JournalCheckpointService.java:149-150`),
+so a DB writer who rewrites only the `algorithm` column - signature and key intact - makes
+`audit()` report TAMPERED. This verifier now folds the same term into the signature status, so
+it reports `INVALID` and `TAMPERED` on that case too, naming the algorithm as the cause. The
+term is narrow on purpose: it fires only when the public key parses and its OID disagrees with
+the declared name, so a corpus carrying placeholder key material cannot be flipped to INVALID
+by it.
 
 Note that on the tampered corpus the signature still verifies while the chain is
 broken. That is correct and is LedgerMind's own documented behaviour: the signature
