@@ -15,6 +15,10 @@ dependencies = []
 # Anthropic transport arrive in Phase 2, which is gated behind CEO checkpoint CP-1.
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
+# The optional local FastAPI service (package ledgermind_api/ at the repo root, run from a checkout
+# with `py -m ledgermind_api`). It never imports the verifier; the core above stays dependency-free.
+api = ["fastapi>=0.141.1", "uvicorn>=0.54.0"]
+api-test = ["httpx>=0.28.1", "pytest>=8.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
