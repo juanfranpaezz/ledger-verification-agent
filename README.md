@@ -8,10 +8,13 @@ verdict is produced by a deterministic Python checker, not by the model.
 > Phase-0 gate (preflight evidence, a recorded and a source-derived fixture corpus,
 > the read-only tool registry as declarative metadata, the guards that protect the
 > Java ledger from being written to) **and the Phase-1 deterministic verifier**.
-> There is still **no agent loop, no model client, no HTTP client and no FastAPI
-> service**; those are Phase 2 and are gated behind the CEO's decisions at checkpoint
-> CP-1. The full README (diagrams, quickstart, evals, LIMITS, the reuse disclosure)
-> is a Phase-4 deliverable. Nothing here has been published anywhere.
+> There is still **no agent loop, no model client and no HTTP client**; those are
+> Phase 2 and are gated behind the CEO's decisions at checkpoint CP-1. An **optional
+> FastAPI service** now exists in `ledgermind_api/` (API Run A): it runs the verifier
+> CLI behind an API key, binds 127.0.0.1:8088 by default, and sits outside the verifier
+> package. The Java audit route, the Docker image, a committed `docs/openapi.json` and
+> any AI model are still missing. The full README (diagrams, quickstart, evals, LIMITS,
+> the reuse disclosure) is a Phase-4 deliverable. Nothing here has been published anywhere.
 
 ## What it will be
 
@@ -33,7 +36,9 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 | P0.3 | Tool-registry count check (AC-0.3) | check **done and proven both ways**; the MCP spike passed |
 | P0.4 | False-FastAPI-claim sweep | runs unchanged; 3 pre-plan lines still flagged, 0 new. See the note below |
 | **P1** | **Deterministic verifier (3 invariants, citations, verdict object)** | **done - see "Phase 1" below** |
-| P2+ | Agent loop, FastAPI, evals, CI, docs | **not started** - gated on CEO checkpoint CP-1 |
+| API Run A | Optional FastAPI service over the verifier CLI (`ledgermind_api/`, tests in `tests_api/`) | **done** - runs locally, 127.0.0.1 by default |
+| API Run B | Java audit route, Docker image, committed `docs/openapi.json` | **not started** |
+| P2+ | Agent loop, evals, CI, docs | **not started** - gated on CEO checkpoint CP-1 |
 
 ## Run what exists
 
@@ -98,7 +103,8 @@ py -m tools.verify_report --corpus recorded --half tampered
 ```
 
 **What does NOT exist yet, stated plainly.** There is no agent, no model client, no
-Anthropic API call, no HTTP client, no `POST /ask` and no FastAPI service. A test
+Anthropic API call, no HTTP client, no `POST /ask` and no AI model; the optional
+FastAPI service lives outside the verifier package, in `ledgermind_api/`. A test
 walks the verifier's whole runtime import closure and fails if `anthropic`, `httpx`,
 `requests`, `urllib`, `socket`, `subprocess` or `fastapi` appears in it.
 

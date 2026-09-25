@@ -128,6 +128,27 @@ def test_AC_A8_a_recorded_upload_without_checkpoint_is_INCOMPLETE_exit_2(client)
     assert body["status"] == "INCOMPLETE"
 
 
+def test_tamper_proven_is_False_on_the_VERIFIED_and_INCOMPLETE_responses(client):
+    """Gate fix A4 (2026-09-25): a mutant that set tamper_proven to True on every response passed the
+    whole suite, because only the tampered case (A.2, where it must be True) ever read the field.
+    This pins the other outcome: A.1/A.3 (VERIFIED) and A.8 (INCOMPLETE) must say False."""
+    cases = [
+        ("A.1 recorded clean", recorded_upload_body("clean"), "VERIFIED"),
+        ("A.3 adversarial clean_must_not_fire", adversarial_upload_body("clean_must_not_fire"), "VERIFIED"),
+        ("A.8 recorded clean without checkpoint",
+         recorded_upload_body("clean", drop=("journal_checkpoint.json",)), "INCOMPLETE"),
+    ]
+    seen = []
+    for name, request_body, expected_status in cases:
+        response = client.post("/v1/verify/snapshot", json=request_body)
+        assert response.status_code == 200, (name, response.text)
+        body = response.json()
+        assert body["status"] == expected_status, (name, body["status"])
+        assert body["tamper_proven"] is False, name
+        seen.append((name, body["status"], body["tamper_proven"]))
+    print("tamper_proven on non-tamper verdicts:", seen)
+
+
 def test_AC_A8_a_null_checkpoint_is_502_backend_tool_error_never_tamper(client):
     body = recorded_upload_body("clean", overrides={"journal_checkpoint.json": None})
     response = client.post("/v1/verify/snapshot", json=body)
