@@ -127,6 +127,12 @@ class RecorderError(RuntimeError):
     """Raised instead of writing. Never downgraded to a warning."""
 
 
+class WriteSiteSwapError(RecorderError):
+    """A name the write site is about to rename no longer names what this process created and
+    checked: the directory was renamed or replaced by a junction, or the temp name now points at
+    another file (a hardlink). Raised by ``_refuse_if_swapped``; nothing is renamed into place."""
+
+
 # --------------------------------------------------------------------------------------
 # createdAt rendering - Instant.toString(), reproduced
 # --------------------------------------------------------------------------------------
@@ -440,7 +446,7 @@ def capture_half(client, half, out_root, write):
 _LOCAL_DRIVE = re.compile(r"(?:\\\\\?\\)?[A-Za-z]:")
 
 
-def _canonical(path: Path) -> Path:
+def _canonical(path: Path, *, strict: bool = False) -> Path:
     """Resolve ``path`` THROUGH THE FILESYSTEM, and refuse anything not provably local.
 
     The 2026-09-22 version rewrote prefixes as strings and then compared strings. That was
@@ -456,9 +462,17 @@ def _canonical(path: Path) -> Path:
     GUIDs and device paths all collapse to the drive-letter form). A share spelling does NOT
     collapse - realpath hands back ``\\\\server\\share`` or ``\\\\?\\UNC\\...`` - and a path the
     guard cannot place on a local drive is REFUSED, whether or not it points into the tree.
+
+    ``strict=True`` is for a path that MUST exist (the write site's directory after mkdir, and
+    its temp file). Non-strict realpath hands a missing path back unchanged, which let a temp
+    file whose parent had been moved away pass as "not redirected" (R1, 2026-09-24). Strict, a
+    missing component raises, and the raise is a refusal.
     """
     try:
-        resolved = os.path.realpath(os.fspath(path))
+        if strict:
+            resolved = os.path.realpath(os.fspath(path), strict=True)
+        else:
+            resolved = os.path.realpath(os.fspath(path))
     except (OSError, ValueError) as exc:
         raise RecorderError(
             "REFUSING TO WRITE: " + str(path) + " could not be resolved through the "
@@ -474,7 +488,7 @@ def _canonical(path: Path) -> Path:
     return Path(resolved)
 
 
-def _is_inside(path: Path, root: Path) -> bool:
+def _is_inside(path: Path, root: Path, *, strict: bool = False) -> bool:
     """True when ``path`` IS ``root`` or lives anywhere under it - decided by FILE IDENTITY.
 
     ``path`` usually does not exist yet (the recorder creates it), so it cannot itself be
@@ -488,9 +502,10 @@ def _is_inside(path: Path, root: Path) -> bool:
     path or the root resolves to a share or device (``_canonical``), the root cannot be
     stat'ed, an ancestor exists but cannot be stat'ed, or no ancestor exists at all. A false
     refusal costs a re-run with another ``--out``; a false accept overwrote a tracked fixture
-    in the first red run of this guard.
+    in the first red run of this guard. ``strict`` is handed to ``_canonical`` for ``path``: a
+    path that must exist and does not is refused.
     """
-    resolved = _canonical(path)
+    resolved = _canonical(path, strict=strict)
     root_resolved = _canonical(root)
     try:
         root_stat = os.stat(root_resolved)
@@ -530,7 +545,7 @@ def _is_inside(path: Path, root: Path) -> bool:
     return False
 
 
-def _refuse_if_redirected_or_protected(path: Path) -> None:
+def _refuse_if_redirected_or_protected(path: Path, *, strict: bool = False) -> None:
     """Refuse a write location that is not where ``main()``'s --out guard approved.
 
     ``main()`` hands the write sites paths under the RESOLVED --out, so nothing in them
@@ -545,9 +560,11 @@ def _refuse_if_redirected_or_protected(path: Path) -> None:
     - IDENTITY: ``path`` must not be inside FIXTURES_ROOT unless it is inside RECORDED_ROOT
       (``_is_inside``: file ids of the resolved path and every existing ancestor). Reached only
       if the --out guard itself is broken; kept as the backstop for exactly that.
+
+    ``strict=True`` (the path must exist) resolves both legs strictly - see ``_canonical``.
     """
     literal = os.path.abspath(os.fspath(path))
-    resolved = os.fspath(_canonical(path))
+    resolved = os.fspath(_canonical(path, strict=strict))
     if os.path.normcase(resolved) != os.path.normcase(literal):
         raise RecorderError(
             "REFUSING TO WRITE: " + literal + " resolves to " + resolved + " - a junction, "
@@ -555,11 +572,78 @@ def _refuse_if_redirected_or_protected(path: Path) -> None:
             "was checked (it may have been planted below --out, or after the check). Remove "
             "the redirection or pass a --out that contains none."
         )
-    if _is_inside(path, FIXTURES_ROOT) and not _is_inside(path, RECORDED_ROOT):
+    if _is_inside(path, FIXTURES_ROOT, strict=strict) and not _is_inside(
+        path, RECORDED_ROOT, strict=strict
+    ):
         raise RecorderError(
             "REFUSING TO WRITE: " + literal + " is inside the shipped fixture tree ("
             + str(FIXTURES_ROOT) + ") and not under " + str(RECORDED_ROOT) + ", the only "
             "place a regeneration may write."
+        )
+
+
+def _file_id(stat_result) -> tuple:
+    """(volume, file id), what ``os.path.samestat`` compares: one pair, one file."""
+    return (stat_result.st_dev, stat_result.st_ino)
+
+
+def _refuse_if_swapped(
+    directory: Path, directory_id: tuple, temp_name: str, temp_id: tuple
+) -> None:
+    """The LAST check before ``os.replace``: the names about to be used still name the objects
+    this process created and checked. FAIL CLOSED with ``WriteSiteSwapError``.
+
+    - DIRECTORY: ``lstat`` (the entry itself - a junction or symlink put at the name has its own
+      file id) and ``stat`` (every component followed) must both give the id captured right after
+      mkdir. A directory renamed away and replaced by a junction, or an ancestor swapped so the
+      path reaches another directory, changes at least one of them (R1, 2026-09-24). ``lstat``
+      alone catches a junction left at the name that leads back to the moved original; ``stat``
+      alone catches the original directory itself turned into a junction (same entry, same id).
+    - LOCATION: strict ``realpath`` of the directory must equal its literal absolute path, the
+      same comparison ``_refuse_if_redirected_or_protected`` makes. Identity cannot see an
+      ANCESTOR moved elsewhere - into the fixture tree, say - with a junction left at its old
+      name: the directory object moves with it, so both ids still match, and the capture landed
+      in ``tests/fixtures/derived_from_source/...`` with no error (reproduced by the 2026-09-24
+      verifier). Checked after identity, so an identity swap keeps its own message.
+    - TEMP FILE: ``lstat`` of the temp name must give the id ``fstat`` read from the descriptor
+      this process wrote through, with ``st_nlink == 1``. A hardlink to a shipped file put at the
+      temp name carries the shipped file's id and a link count of 2 (R2, 2026-09-24).
+    """
+    literal = os.path.abspath(os.fspath(directory))
+    try:
+        directory_entry = os.lstat(directory)
+        directory_followed = os.stat(directory)
+        temp_entry = os.lstat(temp_name)
+        # read LAST: a junction or a moved ancestor changes the location, so those swaps get the
+        # narrowest window. A REAL protected directory renamed onto the approved name does NOT
+        # change it; only the identity reads above see that, and their window is WIDER and can
+        # replace a shipped file (measured by the verifier, see _write_text_where_approved).
+        directory_resolved = os.path.realpath(literal, strict=True)
+    except OSError as exc:
+        raise WriteSiteSwapError(
+            "REFUSING TO WRITE: the write site " + str(directory) + " or its temp file "
+            + temp_name + " can no longer be stat'ed (" + repr(exc) + ") - something moved "
+            "between the checks and the rename."
+        ) from exc
+    if _file_id(directory_entry) != directory_id or _file_id(directory_followed) != directory_id:
+        raise WriteSiteSwapError(
+            "REFUSING TO WRITE: " + str(directory) + " is no longer the directory that was "
+            "checked and created - it was renamed, or replaced by a junction, symlink or mount "
+            "point, after the checks. Nothing was renamed into place."
+        )
+    if os.path.normcase(directory_resolved) != os.path.normcase(literal):
+        raise WriteSiteSwapError(
+            "REFUSING TO WRITE: " + literal + " now resolves to " + directory_resolved + " - a "
+            "folder on its path was moved, or replaced by a junction, symlink or mount point, "
+            "after the checks, so the write would land away from the approved --out. Nothing was "
+            "renamed into place."
+        )
+    if _file_id(temp_entry) != temp_id or temp_entry.st_nlink != 1:
+        raise WriteSiteSwapError(
+            "REFUSING TO WRITE: the temp name " + temp_name + " no longer names the file this "
+            "process wrote (file id changed, or link count " + str(temp_entry.st_nlink)
+            + " is not 1): a hardlink or another file was put at it, and renaming it into place "
+            "would publish someone else's bytes as the capture."
         )
 
 
@@ -571,29 +655,95 @@ def _write_text_where_approved(target: Path, text: str) -> None:
     a capture landed in the shipped tree anyway, identically before and after the UNC fix:
     a junction below --out; a HARDLINK below --out (``Path.write_text`` opens the existing name
     and truncates the file id it shares with a shipped file); a junction planted at --out during
-    the network phase. So every write re-checks at the write site
-    (``_refuse_if_redirected_or_protected``) BEFORE creating the directory (so no directory is
-    created in the tree), writes a FRESH temp file in it (new file id, link count 1), re-checks
-    the temp file's own resolved location (a directory swapped for a junction after the first
-    check shows here), and ``os.replace`` swaps the NAME. The existing file is never opened, so
-    a hardlink's other names keep their bytes. Text mode, like write_text.
+    the network phase. So every write re-checks at the write site, in this order:
 
-    Residual, stated: between the last check and ``os.replace`` a same-user process could
-    still swap a directory in the chain (microseconds, not the old ~90 s); the rename then
-    fails unless it also moved the temp file with it.
+    1. ``_refuse_if_redirected_or_protected`` on the directory BEFORE mkdir, so no directory is
+       ever created in the tree;
+    2. right after mkdir, the directory's file id is captured (``lstat``: the entry itself);
+    3. a FRESH temp file is created by ``tempfile.mkstemp``, which opens with O_CREAT|O_EXCL: a
+       name that already exists (say a hardlink someone pre-placed) is skipped, never opened;
+       the temp file's id is read from the descriptor that writes the bytes;
+    4. the temp file's own resolved location is checked STRICTLY: a directory swapped for a
+       junction shows as a redirection, and a parent moved away is now a refusal - non-strict
+       realpath used to pass it (R1, 2026-09-24);
+    5. LAST, right before ``os.replace``, ``_refuse_if_swapped`` re-reads the directory's id
+       (entry and followed path), the directory's LOCATION (strict realpath == literal path),
+       and the temp name's id and link count (R1 and R2).
+
+    ``os.replace`` then swaps the NAME. The existing file is never opened, so a hardlink's
+    other names keep their bytes. Text mode, like write_text.
+
+    What is refused: a swap that is COMPLETE before step 5 reads what it changes - the directory
+    renamed away and replaced by a junction (into the tree or back to the moved original) or by
+    another REAL directory (a protected one included), the
+    directory itself turned into a junction, an ANCESTOR moved anywhere (into the fixture tree
+    included) with a junction left at its old name, a parent missing at step 4, and any other
+    file or extra hardlink at the temp name.
+
+    What is NOT refused, stated with its measurement: a swap that completes after step 5 has
+    read what it checks and before ``os.replace`` runs. Each property has its own window, from
+    the moment step 5 last reads it to ``os.replace``:
+
+    - BEFORE the location leg (measured by the 2026-09-24 verifier, 2000 writes, this machine):
+      the ancestor move had the whole stretch from the end of step 4 to ``os.replace`` -
+      median 362 us, p95 2.0 ms, max 40 ms - and landed the capture in the tree with no error.
+      The gap from the end of step 5 to ``os.replace`` was median 2.7 us, p95 5.0 us, max
+      1.9 ms (the R1/R2 builder's run: p95 4.6 us, max 13 ms). The 2.7 us figure is that
+      narrow gap ONLY; it never bounded the ancestor move.
+    - NOW, read order directory lstat, directory stat, temp lstat, directory realpath (measured
+      by the verifier 25-09-2026, 2 runs of 2000 writes, this machine, Python-wrapper
+      timestamps, from the end of each read to the start of ``os.replace``):
+      - LOCATION (realpath, read last): median 21-23 us, p95 34-41 us, max 2.8-4.0 ms. Every
+        junction or moved-ancestor redirection must complete inside this window.
+      - TEMP-name identity (R2): median 0.45-0.49 ms, p95 0.8-1.6 ms, max 11-39 ms. A swap in it
+        publishes someone else's bytes, or a second name of a shipped file, at the APPROVED
+        place only.
+      - DIRECTORY identity (lstat and stat): median 0.56-0.71 ms (stat p95 1.0-2.1 ms, max
+        19-40 ms). A swap in it CAN REPLACE A SHIPPED FILE: the racer renames the approved
+        directory away, renames a REAL protected directory (``tests/fixtures/derived_from_source/
+        clean``, or ``recorded/clean``) onto the approved name, moves the temp in, and renames
+        the directory back after ``os.replace``. A real directory at the literal name passes the
+        location leg, the temp keeps its id and link count 1, and the capture overwrites the
+        protected ``journal_verify.json`` with no error and no note - reproduced
+        deterministically by the verifier on 3.13 and 3.11. The same swap made BEFORE step 5 is
+        refused by the identity pair (a test pins that behaviorally).
+      No order makes every window small here: one realpath costs about 0.43 ms and each stat
+      about 0.1 ms. Location last is a choice: the location-class swaps need 2 operations and
+      one was raced for real by an earlier gate, while the real-directory swap needs 3 renames
+      plus a move-back; reading realpath first would widen the location window to about 0.35
+      ms (verifier, same date).
+
+    Closing these windows entirely needs a directory handle held without FILE_SHARE_DELETE
+    (Windows) or ``os.replace`` with ``src_dir_fd``/``dst_dir_fd`` (POSIX); neither is done here.
+
+    After ANY refusal the temp file is unlinked by its path. When its directory was moved away
+    (not into a junction the path still follows), that path no longer reaches it: the temp
+    file - this run's capture bytes, never a shipped file's - stays in the moved directory. It
+    cannot be found by name safely, so it is not hunted for; the raised exception carries a
+    note naming it instead.
     """
     directory = target.parent
     _refuse_if_redirected_or_protected(directory)  # before mkdir: create nothing in the tree
     directory.mkdir(parents=True, exist_ok=True)
+    directory_id = _file_id(os.lstat(directory))  # the entry itself, before any byte is written
+    # O_CREAT|O_EXCL (mkstemp): an existing name is skipped, never opened or truncated.
     fd, temp_name = tempfile.mkstemp(prefix="." + target.name + ".", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            temp_id = _file_id(os.fstat(handle.fileno()))
             handle.write(text)
-        _refuse_if_redirected_or_protected(Path(temp_name))  # where the bytes really are
+        _refuse_if_redirected_or_protected(Path(temp_name), strict=True)  # where the bytes are
+        _refuse_if_swapped(directory, directory_id, temp_name, temp_id)  # last, then at once:
         os.replace(temp_name, target)
-    except BaseException:
+    except BaseException as exc:
         try:
             os.unlink(temp_name)  # our own temp file only - never the target
+        except FileNotFoundError:
+            exc.add_note(
+                "the temp file " + temp_name + " was not found at that path during cleanup: if "
+                "its directory was moved, it (this run's capture bytes only) is still inside the "
+                "moved directory and must be removed by hand."
+            )
         except OSError:
             pass
         raise
@@ -805,4 +955,6 @@ if __name__ == "__main__":
         sys.exit(main())
     except RecorderError as exc:
         print("RECORDER_ERROR: " + str(exc), file=sys.stderr)
+        for note in getattr(exc, "__notes__", ()):  # e.g. where a refused write's temp was left
+            print("RECORDER_NOTE: " + note, file=sys.stderr)
         sys.exit(1)

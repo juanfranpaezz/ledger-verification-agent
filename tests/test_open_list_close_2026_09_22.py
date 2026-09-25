@@ -580,13 +580,26 @@ def test_A3_the_FLAG_really_does_truncate_and_tamper(tmp_path, monkeypatch, caps
 
 
 def test_A3_a_non_destructive_run_refuses_to_overwrite_the_shipped_corpus(tmp_path, monkeypatch):
-    """A clean-half-only capture must never silently replace the two-half ground truth."""
+    """A clean-half-only capture must never silently replace the two-half ground truth.
+
+    Since 2026-09-24 (gate residual R3) the "shipped corpus" is a BYTE COPY of tests/fixtures
+    installed as the recorder's protected roots: with the guard broken, this test itself
+    overwrote the real recorded/_corpus.json. main()'s --out default follows RECORDED_ROOT, so
+    the default run now targets the copy; the real corpus is asserted untouched as well."""
     from tools import record_fixtures
+
+    fixtures_root = tmp_path / "repo" / "tests" / "fixtures"
+    shutil.copytree(REPO_ROOT / "tests" / "fixtures", fixtures_root)
+    monkeypatch.setattr(record_fixtures, "FIXTURES_ROOT", fixtures_root)
+    monkeypatch.setattr(record_fixtures, "RECORDED_ROOT", fixtures_root / "recorded")
+    real_corpus = REPO_ROOT / "tests" / "fixtures" / "recorded" / "_corpus.json"
+    real_bytes = real_corpus.read_bytes()
 
     with pytest.raises(record_fixtures.RecorderError) as excinfo:
         _run_recorder(tmp_path, monkeypatch, [])  # --out defaults to the shipped corpus
     assert "REFUSING TO WRITE" in str(excinfo.value)
     assert "--destructive-reset-and-tamper" in str(excinfo.value)
+    assert real_corpus.read_bytes() == real_bytes, "the real shipped corpus is untouched"
 
 
 def test_A3_the_corpus_metadata_declares_which_mode_produced_it(tmp_path, monkeypatch):

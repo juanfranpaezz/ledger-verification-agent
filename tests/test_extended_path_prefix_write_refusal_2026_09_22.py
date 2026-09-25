@@ -20,6 +20,7 @@ answer True for everything.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -112,23 +113,35 @@ class _RecordingClient:
 
 
 @pytest.mark.parametrize("prefix", [EXT, DEVICE])
-def test_FIRES_main_REFUSES_a_prefixed_out_and_writes_nothing(monkeypatch, prefix):
+def test_FIRES_main_REFUSES_a_prefixed_out_and_writes_nothing(monkeypatch, prefix, tmp_path):
     """RED before the fix: this call returned 0, wrote clean/ and tampered/ halves into the
-    REAL tests/fixtures/recorded, and the listing assertion below caught the damage."""
+    REAL tests/fixtures/recorded, and the listing assertion below caught the damage.
+
+    Since 2026-09-24 (gate residual R3) it runs on a BYTE COPY of tests/fixtures installed as
+    the recorder's protected roots: with the guard broken, this test itself overwrote the real
+    recorded/_corpus.json. A regression now damages only the copy; the real tree is asserted
+    untouched as well."""
+    fixtures_root = tmp_path / "repo" / "tests" / "fixtures"
+    shutil.copytree(FIXTURES_ROOT, fixtures_root)
+    recorded_root = fixtures_root / "recorded"
+    monkeypatch.setattr(record_fixtures, "FIXTURES_ROOT", fixtures_root)
+    monkeypatch.setattr(record_fixtures, "RECORDED_ROOT", recorded_root)
     client = _RecordingClient()
     monkeypatch.setattr(record_fixtures, "RateLimitedClient", lambda *a, **k: client)
     monkeypatch.setattr(record_fixtures, "wait_for_chain_complete", lambda c: (True, {"ok": True}))
     monkeypatch.setattr(record_fixtures, "wait_for_stable_verify", lambda c, **k: (True, {"ok": 1}))
     monkeypatch.setattr(record_fixtures, "capture_half", lambda c, half, out, write: ({}, {}))
 
-    before = _tree_listing(FIXTURES_ROOT)
+    before = _tree_listing(fixtures_root)
+    real_before = _tree_listing(FIXTURES_ROOT)
 
     with pytest.raises(record_fixtures.RecorderError) as excinfo:
-        record_fixtures.main(["--out", prefix + str(RECORDED_ROOT)])
+        record_fixtures.main(["--out", prefix + str(recorded_root)])
 
     assert "REFUSING TO WRITE" in str(excinfo.value)
     assert client.calls == [], "the refusal must land BEFORE any HTTP call"
-    assert _tree_listing(FIXTURES_ROOT) == before, "not one byte of the shipped corpus may change"
+    assert _tree_listing(fixtures_root) == before, "not one byte of the shipped corpus may change"
+    assert _tree_listing(FIXTURES_ROOT) == real_before, "the real shipped tree is untouched"
 
 
 def test_SILENT_main_still_ACCEPTS_a_capture_directory_outside_the_repo(monkeypatch, tmp_path):

@@ -38,7 +38,7 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 ## Run what exists
 
 ```
-py -m pytest                                  # 363 tests, no network, no services
+py -m pytest                                  # 374 tests, no network, no services
 py -m tools.verify_report --corpus recorded --half clean --corpus-root <dir>  # a corpus outside the repo
 py -m tools.verify_report --corpus recorded --half clean      # exit 0, verdict OK
 py -m tools.verify_report --corpus recorded --half tampered   # exit 1, verdict TAMPERED
@@ -193,9 +193,12 @@ src/ledger_verification_agent/
     deterministic_verifier.py the three checks and check_all()
     mldsa_openssl_backend.py  OPT-IN only; never imported by the verifier
 tools/
+    compare_corpora.py      the derived-vs-recorded oracle, at the precision the Java actually emits
     derive_fixtures.py      recomputes the demo ledger and its real SHA-256 chain from Java source
     fixture_report.py       AC-0.2's checker; refuses any corpus that was not recorded
+    honesty_sweep.py        AC-0.4's honesty sweep: re-runnable, fail-closed, at the frozen scope
     ledgermind_snapshot.py  the no-write guard over the Java checkout
+    record_fixtures.py      AC-0.2's recorder: captures the corpus from a RUNNING LedgerMind; every write re-checked at its write site
     verify_report.py        Phase-1 CLI over check_all()
 tests/
     fixtures/derived_from_source/   computed corpus: clean, tampered, 6 adversarial cases
