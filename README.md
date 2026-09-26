@@ -9,7 +9,7 @@ verdict is produced by a deterministic Python checker, not by the model.
 > the read-only tool registry as declarative metadata, the guards that protect the
 > Java ledger from being written to) **and the Phase-1 deterministic verifier**.
 > There is still **no agent loop, no model client and no HTTP client**; those are
-> Phase 2 and are gated behind the CEO's decisions at checkpoint CP-1. An **optional
+> Phase 2, which is gated behind a pending design decision. An **optional
 > FastAPI service** now exists in `ledgermind_api/` (API Run A): it runs the verifier
 > CLI behind an API key, binds 127.0.0.1:8088 by default, and sits outside the verifier
 > package. The Java audit route, the Docker image, a committed `docs/openapi.json` and
@@ -38,7 +38,7 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 | **P1** | **Deterministic verifier (3 invariants, citations, verdict object)** | **done - see "Phase 1" below** |
 | API Run A | Optional FastAPI service over the verifier CLI (`ledgermind_api/`, tests in `tests_api/`) | **done** - runs locally, 127.0.0.1 by default |
 | API Run B | Java audit route, Docker image, committed `docs/openapi.json` | **not started** |
-| P2+ | Agent loop, evals, CI, docs | **not started** - gated on CEO checkpoint CP-1 |
+| P2+ | Agent loop, evals, CI, docs | **not started** - gated behind a pending design decision |
 
 ## Run what exists
 
@@ -225,4 +225,4 @@ is a guard someone weakens under pressure.
 
 ## License
 
-MIT. Not published; the publish decision is the CEO's at checkpoint CP-3.
+Apache-2.0 - see [`LICENSE`](LICENSE). The repository is not published.

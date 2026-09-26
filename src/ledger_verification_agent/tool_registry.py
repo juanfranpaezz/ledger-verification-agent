@@ -2,7 +2,7 @@
 
 PHASE 0 SCOPE. This module declares WHICH tools exist and WHAT surface each one
 reaches. It deliberately contains no HTTP client, no transport and no callable
-tool body: those are Phase 2 deliverables, gated behind CEO checkpoint CP-1.
+tool body: those are Phase 2 deliverables, gated behind a pending design decision.
 Declaring the surface now is what lets the AC-0.3 tool-count check and the
 read-only allow-list check exist and be proven to fire both ways before any code
 that can actually talk to the ledger is written.
@@ -35,7 +35,7 @@ THE DENYLIST IS A CLIENT-SIDE CONTROL, NOT A SERVER-ENFORCED SCOPE. Corrected
   on all four MCP tools). There is NO ``ledger.write`` scope to be denied.
 * Therefore the read-only guarantee for the REST surface rests entirely on THIS
   registry plus the AC-2.1 tests. It is a property of our client, not of the server.
-  That is a finding for the CEO's Java repo, recorded in the CP-1 design notes; we do
+  That is a finding about the Java LedgerMind repository; we do
   not change LedgerMind.
 * ``POST /api/demo/reconcile`` stays on the denylist even though
   ``ReconciliationService.reconcileDemoFeed`` is annotated
