@@ -22,11 +22,13 @@ py -m venv .venv
 ```
 mkdir -p "$HOME/.ledgermind-api"
 export LEDGERMIND_API_KEYS_FILE="$HOME/.ledgermind-api/api-keys.txt"
-.venv/Scripts/python -m ledgermind_api.keygen --id local-dev
+.venv/Scripts/python -m ledgermind_api.keygen --id local-dev --out-dir "$HOME/.ledgermind-api"
 printf 'X-API-Key: %s\n' "$(cat "$HOME/.ledgermind-api/local-dev.key")" > "$HOME/.ledgermind-api/local-dev.header"
 chmod 600 "$HOME/.ledgermind-api/local-dev.header"
 ```
--> keygen prints the key id and the PATH of the plaintext key file, never the key; exit 0.
+-> keygen prints the key id and the PATH of the plaintext key file, never the key; exit 0. `--out-dir` is
+given so the key lands where the next commands read it: on Windows Python's home is `%USERPROFILE%`,
+which can differ from the shell's `$HOME`.
 `api-keys.txt` holds one line `local-dev sha256:<64 hex>`. The `.header` file lets curl send the key
 without it appearing on any command line (`curl -H @file`). Running keygen twice with the same id
 exits non-zero and changes nothing.
@@ -58,14 +60,14 @@ Upload a snapshot and interpret the Java ledger's own audit report (body files b
 recorded fixtures):
 
 ```
-.venv/Scripts/python - <<'EOF'
-import json, pathlib
+.venv/Scripts/python - "$HOME/.ledgermind-api" <<'EOF'
+import json, pathlib, sys
 d = pathlib.Path("tests/fixtures/recorded/tampered")
 names = ["postings_and_hashes.json", "journal_checkpoint.json", "journal_verify.json", "journal_audit.json"]
 names += sorted(p.name for p in d.glob("account_*.json"))
 snap = {"kind": "recorded", "label": "tampered", "files": {n: json.loads((d / n).read_text()) for n in names}}
 audit = json.loads((d / "journal_audit.json").read_text())
-out = pathlib.Path.home() / ".ledgermind-api"
+out = pathlib.Path(sys.argv[1])
 (out / "snapshot-tampered.json").write_text(json.dumps(snap))
 (out / "java-audit-tampered.json").write_text(json.dumps({"audit": audit, "snapshot": snap}))
 EOF
