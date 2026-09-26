@@ -43,7 +43,7 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 ## Run what exists
 
 ```
-py -m pytest                                  # 381 tests, no network, no services
+py -m pytest                                  # 387 tests, no network, no services
 py -m tools.verify_report --corpus recorded --half clean --corpus-root <dir>  # a corpus outside the repo
 py -m tools.verify_report --corpus recorded --half clean      # exit 0, verdict OK
 py -m tools.verify_report --corpus recorded --half tampered   # exit 1, verdict TAMPERED
