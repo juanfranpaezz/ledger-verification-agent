@@ -11,8 +11,8 @@ requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 dependencies = []
 
-# Phase 0 deliberately ships ZERO runtime dependencies. FastAPI, httpx and the
-# Anthropic transport arrive in Phase 2, which is gated behind a pending design decision.
+# The verifier core ships ZERO runtime dependencies. The optional FastAPI service comes only through
+# the `api` extra below; the agent loop and any model transport are Phase 2, still gated.
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 # The optional local FastAPI service (package ledgermind_api/ at the repo root, run from a checkout

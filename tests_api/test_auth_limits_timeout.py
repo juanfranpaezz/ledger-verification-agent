@@ -126,11 +126,15 @@ def test_AC_A11_a_Content_Length_over_the_limit_is_413_before_the_body_is_read(s
 
     over = drive(settings.max_body_bytes + 1)
     within = drive(2)
-    print("Content-Length over limit:", over, "; within limit:", within)
+    # Boundary (delta-gate A4): a declared length EQUAL to the limit is allowed and gets read.
+    at_limit = drive(settings.max_body_bytes)
+    print("Content-Length over limit:", over, "; within limit:", within, "; at limit:", at_limit)
     assert over["status"] == 413
     assert over["receive_calls"] == 0
     assert within["receive_calls"] >= 1
     assert within["status"] != 413
+    assert at_limit["status"] != 413
+    assert at_limit["receive_calls"] >= 1
 
 
 def test_AC_A11_an_oversized_body_without_a_key_is_401_not_413(anon_client, settings):
