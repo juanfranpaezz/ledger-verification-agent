@@ -95,7 +95,8 @@ def test_AC_A13_one_tool_per_POST_route_with_the_openapi_request_schema(client):
                   if isinstance(r, APIRoute) and "POST" in r.methods and r.path.startswith("/v1/")}
     tools = client.get("/v1/tools").json()
     assert {t["http"]["path"] for t in tools} == post_paths
-    assert len(tools) == len(post_paths) == 2
+    # Plan v2 section 2 Routes: Run A 2 tools; Run B +1 (POST /v1/java/audit). Edited in Run B, same strictness.
+    assert len(tools) == len(post_paths) == 3
     for tool in tools:
         assert tool["read_only"] is True
         assert tool["http"]["method"] == "POST"

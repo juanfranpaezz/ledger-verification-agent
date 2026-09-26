@@ -12,8 +12,8 @@ verdict is produced by a deterministic Python checker, not by the model.
 > Phase 2, which is gated behind a pending design decision. An **optional
 > FastAPI service** now exists in `ledgermind_api/` (API Run A): it runs the verifier
 > CLI behind an API key, binds 127.0.0.1:8088 by default, and sits outside the verifier
-> package. The Java audit route, the Docker image, a committed `docs/openapi.json` and
-> any AI model are still missing. The full README (diagrams, quickstart, evals, LIMITS,
+> package. API Run B added the Java audit route, a Dockerfile, a committed
+> `docs/openapi.json` and a runbook; any AI model is still missing. The full README (diagrams, quickstart, evals, LIMITS,
 > the reuse disclosure) is a Phase-4 deliverable. Nothing here has been published anywhere.
 
 ## What it will be
@@ -37,7 +37,7 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 | P0.4 | False-FastAPI-claim sweep | runs unchanged; 3 pre-plan lines still flagged, 0 new. See the note below |
 | **P1** | **Deterministic verifier (3 invariants, citations, verdict object)** | **done - see "Phase 1" below** |
 | API Run A | Optional FastAPI service over the verifier CLI (`ledgermind_api/`, tests in `tests_api/`) | **done** - runs locally, 127.0.0.1 by default |
-| API Run B | Java audit route, Docker image, committed `docs/openapi.json` | **not started** |
+| API Run B | Java audit route, Docker image, committed `docs/openapi.json`, runbook | **done** - see "FastAPI service (optional)" |
 | P2+ | Agent loop, evals, CI, docs | **not started** - gated behind a pending design decision |
 
 ## Run what exists
@@ -186,6 +186,97 @@ anchors the head *in time*, and the SHA-256 chain is what betrays an edit. They 
 separate planes and conflating them destroys information; only a signature proven
 INVALID crosses from its plane into the verdict.
 
+## FastAPI service (optional)
+
+A local HTTP service over the same verifier. It is **Python + FastAPI, not an AI**: no model
+is called anywhere in it, and it never calls the Java ledger either. Step-by-step commands
+(keys, start, curl, Docker) are in [`docs/RUNBOOK-ledgermind-api.md`](docs/RUNBOOK-ledgermind-api.md);
+the machine-readable contract is [`docs/openapi.json`](docs/openapi.json).
+
+- **Install**: `py -m pip install -e ".[api]"` (the `api` extra; the verifier core keeps
+  `dependencies = []`). Start with `py -m ledgermind_api`; it binds `127.0.0.1:8088`.
+- **Auth**: every route, including `/openapi.json` and `/docs`, needs the `X-API-Key` header.
+  Keys are stored as sha256 hashes in the file named by `LEDGERMIND_API_KEYS_FILE`
+  (`py -m ledgermind_api.keygen --id <name>` creates one); without a valid keys file the
+  service refuses to start.
+- **Limits**: body over `LEDGERMIND_API_MAX_BODY_BYTES` (default 1 MiB) is 413, JSON nested
+  deeper than 64 is 422, at most 2 verifier runs at once, 60 s per run (then 504).
+- **Routes**: `GET /v1/health`; `POST /v1/verify/corpus` (a registered corpus, by id);
+  `POST /v1/verify/snapshot` (an uploaded snapshot, as JSON content); `POST /v1/java/audit`
+  (interprets the Java ledger's own `verify_journal_integrity` report; with an optional
+  snapshot it also runs the Python verifier and says whether the two `agree`);
+  `GET /v1/tools` (the catalog an agent would call). Any verdict is HTTP 200: the verdict is data.
+- **Container**: `Dockerfile` builds a non-root image; the keys file is mounted read-only at
+  run time, never copied in. Publish it on 127.0.0.1 only.
+
+**Honest limits.** The verdict is about the uploaded snapshot, not the live ledger. VERIFIED is
+not "ledger intact": it means no evidence of what the checks detect. The provenance of an
+uploaded snapshot or audit is not authenticated, so `agree` compares two readings of whatever
+was uploaded. There is no TLS. There is no AI model in this phase; "LedgerMind Python" is not
+at 100% until an agent loop exists.
+
+### Where the process boundary is
+
+```mermaid
+flowchart LR
+  caller["HTTP caller (curl, an agent)"] -->|X-API-Key| api
+  subgraph api["ledgermind_api (FastAPI, parent process)"]
+    auth["API-key guard"] --> size["size + depth guard"] --> routes["routes"]
+  end
+  routes -->|"PROCESS BOUNDARY: subprocess, py -m tools.verify_report --json"| cli["tools.verify_report"]
+  cli --> core["ledger_verification_agent (zero dependencies)"]
+  core --> data["staged temp dir (uploads) or repo fixtures"]
+  java["LedgerMind Java ledger"] -. "its audit JSON, uploaded by the caller" .-> caller
+```
+
+### One request, in order
+
+```mermaid
+sequenceDiagram
+  participant C as caller
+  participant A as auth guard
+  participant L as size/depth guard
+  participant R as route
+  participant V as verifier CLI (child process)
+  C->>A: request + X-API-Key
+  A-->>C: 401 if the key is missing or wrong (body never read)
+  A->>L: authenticated request
+  L-->>C: 413 too large / 422 too deep
+  L->>R: body replayed
+  R->>R: validate (422), stage JSON in lm-api-* temp dir
+  R->>V: run in a worker thread (timeout, at most 2 at once)
+  V-->>R: exit code + JSON verdict
+  R->>R: map to the uniform verdict, delete the temp dir
+  R-->>C: 200 verdict (502 tool error, 504 timeout)
+```
+
+### How a verdict is decided
+
+```mermaid
+flowchart TD
+  P["Python CLI exit code"] --> P0["0: VERIFIED"]
+  P --> P1["1: TAMPER_SUSPECTED"]
+  P --> P2["2: INCOMPLETE"]
+  P --> P3["3, timeout, not JSON: error (502/504), never tamper"]
+  J["Java audit report"] --> JK{"tamperDetected, chainIntact, checkpointPresent are booleans?"}
+  JK -- no --> JE["ERROR unknown_shape"]
+  JK -- yes --> JT{"tamperDetected?"}
+  JT -- yes --> JTS["TAMPER_SUSPECTED (worst wins)"]
+  JT -- no --> JC{"coverageDegraded present?"}
+  JC -- "no (legacy capture)" --> JL{"checkpointPresent?"}
+  JC -- yes --> JD{"coverageDegraded?"}
+  JD -- yes --> JR{"coverageReason"}
+  JR -- SIN_CHECKPOINT --> JI["INCOMPLETE"]
+  JR -- "ATRASADO / DETENIDO" --> JG["COVERAGE_DEGRADED"]
+  JR -- other --> JE
+  JD -- no --> JL
+  JL -- yes --> JV["VERIFIED"]
+  JL -- no --> JI
+  JTS --> AG{"agree (only with a snapshot)"}
+  JV --> AG
+  AG --> AGN["NOT_COMPARABLE if Python is INCOMPLETE/ERROR or Java is COVERAGE_DEGRADED/INCOMPLETE/ERROR; else YES when both or neither say TAMPER_SUSPECTED, NO otherwise"]
+```
+
 ## Layout
 
 ```
@@ -210,6 +301,16 @@ tests/
     fixtures/derived_from_source/   computed corpus: clean, tampered, 6 adversarial cases
     fixtures/recorded/              the real captured corpus (clean + tampered halves)
 docs/evidence/                      every acceptance-criterion artefact
+ledgermind_api/                     the optional FastAPI service (outside the verifier package)
+    app.py                    guards, request models, routes
+    runner.py                 runs the CLI in a child process, stages uploads, Python verdict mapping
+    java_audit.py             Java audit-report mapping and the agree differential
+    config.py / keygen.py     settings (fail-closed) and API-key creation
+    openapi_export.py         writes docs/openapi.json
+tests_api/                          the service's tests (need the api-test extra); golden/java/ = Java mapping rows
+docs/openapi.json                   the committed API contract (a test fails on drift)
+docs/RUNBOOK-ledgermind-api.md      keys, start, calls, Docker - command by command
+Dockerfile, .dockerignore           non-root image; keys mounted at run time, never copied in
 ```
 
 ## The Java ledger is read-only to this project

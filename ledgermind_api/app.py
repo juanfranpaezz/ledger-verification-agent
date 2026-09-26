@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import ENV_KEYS_FILE, ID_PATTERN, MAX_UPLOAD_FILES, ConfigError, Settings, corpus_dir, load_settings
+from .java_audit import agree, map_java
 from .runner import (
     CASE_LABEL_PATTERN,
     REQUIRED_NAME,
@@ -312,6 +313,24 @@ class UniformVerdict(BaseModel):
     duration_ms: int
 
 
+class JavaAuditRequest(BaseModel):
+    """The Java ledger's own audit report, optionally with a recorded snapshot for the differential."""
+
+    model_config = ConfigDict(extra="forbid")
+    audit: dict[str, Any] = Field(description="the JSON of Java's JournalIntegrityReport, as the MCP tool "
+                                              "verify_journal_integrity returns it; interpreted, never recomputed")
+    snapshot: RecordedSnapshot | None = Field(default=None, description="optional: a recorded half (same body as "
+                                                                        "/v1/verify/snapshot kind=recorded); when "
+                                                                        "given, the Python verifier runs on it and "
+                                                                        "agree compares the two verdicts")
+
+
+class JavaAuditResponse(BaseModel):
+    java: UniformVerdict
+    python: UniformVerdict | None
+    agree: Literal["YES", "NO", "NOT_COMPARABLE"] | None
+
+
 class Health(BaseModel):
     status: Literal["ok"]
 
@@ -366,7 +385,8 @@ def create_app(settings: Settings | None = None, *, environ: dict[str, str] | No
         description=(
             "Local verification service over the LedgerMind double-entry ledger. Verdicts come from the "
             "deterministic Python checker (tools.verify_report) run in a child process; no model is involved. "
-            "Every route requires the X-API-Key header."
+            "POST /v1/java/audit interprets the Java ledger's own audit report uploaded as JSON (the service "
+            "never calls Java). Every route requires the X-API-Key header."
         ),
         dependencies=[Security(API_KEY_SCHEME)],
     )
@@ -473,6 +493,33 @@ def create_app(settings: Settings | None = None, *, environ: dict[str, str] | No
             run = await run_limited(request, lambda: verify_adversarial_upload(
                 settings.py_exe, settings.repo_root, snapshot.case_label, snapshot.document, settings.timeout_s))
         return verdict(request, run, subject, started)
+
+    @app.post(
+        "/v1/java/audit",
+        response_model=JavaAuditResponse,
+        name="interpret_java_audit",
+        summary="Interpret the Java ledger's own audit report",
+        description=(
+            "Map the Java ledger's JournalIntegrityReport (uploaded as JSON; the service never calls Java) to the "
+            "uniform verdict: tamperDetected wins, coverage states are COVERAGE_DEGRADED or INCOMPLETE, an "
+            "unknown shape is ERROR. With an optional recorded snapshot the Python verifier also runs and agree "
+            "is YES, NO or NOT_COMPARABLE. agree compares two readings of whatever was uploaded; neither "
+            "input's provenance is authenticated. Any verdict is HTTP 200. Read-only."
+        ),
+    )
+    async def interpret_java_audit(body: JavaAuditRequest, request: Request) -> dict[str, Any]:
+        started = time.monotonic()
+        java = map_java(body.audit, "upload:java-audit")
+        java["request_id"] = _request_id(request.scope)
+        python = None
+        snapshot = body.snapshot
+        if snapshot is not None:
+            run = await run_limited(request, lambda: verify_recorded_upload(
+                settings.py_exe, settings.repo_root, snapshot.label, snapshot.files, settings.timeout_s))
+            python = verdict(request, run, "upload:recorded/" + snapshot.label, started)
+        java["duration_ms"] = int((time.monotonic() - started) * 1000)
+        return {"java": java, "python": python,
+                "agree": agree(java["status"], None if python is None else python["status"])}
 
     @app.get("/v1/tools", response_model=list[ToolSpec], summary="Agent-callable tool catalog")
     async def tools() -> list[dict[str, Any]]:
