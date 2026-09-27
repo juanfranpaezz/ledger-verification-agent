@@ -43,7 +43,9 @@ RECORDED_FIXED_NAMES = frozenset(
 )
 # Finalised against tests/fixtures/recorded/clean/ (account_external_funding.json,
 # account_wallet_ana.json, account_wallet_beto.json). ':' is excluded: illegal in Windows file names.
-ACCOUNT_NAME_RE = re.compile(r"^account_[a-z0-9_-]{1,64}\.json$")
+# \Z, not $: in Python re, $ also matches just before a trailing newline, so "account_x.json\n" passed
+# and reached open() -> uncaught OSError -> 500 (security gate r1 F3, 2026-09-27).
+ACCOUNT_NAME_RE = re.compile(r"^account_[a-z0-9_-]{1,64}\.json\Z")
 LABELS = ("clean", "tampered")
 CASE_LABEL_PATTERN = r"^[a-z0-9_]{1,64}$"
 CASE_LABEL_RE = re.compile(CASE_LABEL_PATTERN)
@@ -164,7 +166,15 @@ def _write_json(directory: Path, name: str, value: Any) -> None:
     target = directory / name
     if target.parent != directory or target.name != name:
         raise ValueError("refusing a staged name outside the stage directory")
-    with open(target, "x", encoding="utf-8") as handle:
+    try:
+        handle = open(target, "x", encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        # Security gate r1 F3 (2026-09-27): a name the file system refuses (too long, a control character,
+        # a NUL) is the client's input, so it is a 422 problem, never an uncaught 500. The exception text
+        # is not echoed: it carries the stage path.
+        raise ApiProblem(422, "validation_error", "File name refused",
+                         "the file system refused a staged file name (" + type(exc).__name__ + ")") from None
+    with handle:
         json.dump(value, handle)
 
 
@@ -186,7 +196,11 @@ def verify_recorded_upload(py_exe: str, repo_root: Path, label: str, files: Mapp
 
 def verify_adversarial_upload(py_exe: str, repo_root: Path, case_label: str, document: Any,
                               timeout_s: float) -> CliRun:
-    if not CASE_LABEL_RE.match(case_label):
+    # fullmatch, not match (security gate r1 A4, 2026-09-27): CASE_LABEL_PATTERN ends in $, which in Python re
+    # also matches before a trailing newline. The pattern string itself stays: pydantic compiles it with Rust
+    # regex, where $ is end of text, and a \Z there makes the schema fail to build (probed: pydantic 2.13.5
+    # raises SchemaError).
+    if not CASE_LABEL_RE.fullmatch(case_label):
         raise ValueError("case_label must match " + CASE_LABEL_PATTERN)
     with tempfile.TemporaryDirectory(prefix=STAGE_PREFIX) as tmp:
         root = Path(tmp)

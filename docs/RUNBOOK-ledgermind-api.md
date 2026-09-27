@@ -37,11 +37,15 @@ exits non-zero and changes nothing.
 
 ```
 .venv/Scripts/python -m ledgermind_api > "$HOME/.ledgermind-api/server.log" 2>&1 &
-sleep 5
+for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8088/v1/health && break; sleep 1; done
 ```
 -> listening on `127.0.0.1:8088` only. With `LEDGERMIND_API_KEYS_FILE` unset, pointing at a missing
 or empty file, or at a file with a malformed line, the service refuses to start: exit 2 and the
-variable NAME (never a value) on stderr.
+variable NAME (never a value) on stderr. The loop waits for the first HTTP answer (any status; at most
+30 s) instead of a fixed sleep. A request body that has not arrived in full within
+`LEDGERMIND_API_BODY_TIMEOUT_S` seconds (default 10) is answered 408 and the connection closes; a client
+that never finishes its headers, and connection-count exhaustion, are not bounded by the service: beyond
+localhost, put a reverse proxy with its own timeouts in front.
 
 ## 4. Call it
 
@@ -96,7 +100,7 @@ changed (the drift test fails until the file is regenerated and committed).
 docker build -t ledgermind-api .
 docker run --rm ledgermind-api; echo "exit=$?"
 docker run -d --rm --name lm-api -p 127.0.0.1:8088:8088 --mount "type=bind,source=$LEDGERMIND_API_KEYS_FILE,target=/run/secrets/ledgermind-api-keys,readonly" ledgermind-api
-sleep 5
+for i in $(seq 1 30); do curl -s -o /dev/null http://127.0.0.1:8088/v1/health && break; sleep 1; done
 curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8088/v1/health
 curl -s -H @"$H" http://127.0.0.1:8088/v1/health
 docker exec lm-api id -u

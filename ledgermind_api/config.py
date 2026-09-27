@@ -22,6 +22,7 @@ ENV_PY_EXE = "LEDGERMIND_PY_EXE"
 ENV_PY_REPO = "LEDGERMIND_PY_REPO"
 ENV_CORPORA = "LEDGERMIND_PY_CORPORA"
 ENV_TIMEOUT = "LEDGERMIND_PY_TIMEOUT_S"
+ENV_BODY_TIMEOUT = "LEDGERMIND_API_BODY_TIMEOUT_S"
 ENV_MAX_BODY = "LEDGERMIND_API_MAX_BODY_BYTES"
 ENV_MAX_CONCURRENT = "LEDGERMIND_API_MAX_CONCURRENT_VERIFIES"
 ENV_HOST = "LEDGERMIND_API_HOST"
@@ -32,6 +33,8 @@ ENV_PORT = "LEDGERMIND_API_PORT"
 # bounds the memory one request can take.
 DEFAULT_MAX_BODY_BYTES = 1_048_576
 DEFAULT_TIMEOUT_S = 60.0
+# A request body must arrive in full within this many seconds, else 408 (security gate r1 A5).
+DEFAULT_BODY_TIMEOUT_S = 10.0
 DEFAULT_MAX_CONCURRENT = 2
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8088
@@ -75,6 +78,7 @@ class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     max_json_depth: int = MAX_JSON_DEPTH
+    body_timeout_s: float = DEFAULT_BODY_TIMEOUT_S
     max_upload_files: int = MAX_UPLOAD_FILES
 
 
@@ -185,6 +189,7 @@ def load_settings(environ: Mapping[str, str] | None = None) -> Settings:
         py_exe=py_exe,
         corpora=load_corpora(env),
         timeout_s=_float_env(env, ENV_TIMEOUT, DEFAULT_TIMEOUT_S),
+        body_timeout_s=_float_env(env, ENV_BODY_TIMEOUT, DEFAULT_BODY_TIMEOUT_S),
         max_body_bytes=_int_env(env, ENV_MAX_BODY, DEFAULT_MAX_BODY_BYTES, 1024),
         max_concurrent=_int_env(env, ENV_MAX_CONCURRENT, DEFAULT_MAX_CONCURRENT, 1, 64),
         host=env.get(ENV_HOST) or DEFAULT_HOST,

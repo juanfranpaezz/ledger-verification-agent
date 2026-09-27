@@ -1,6 +1,12 @@
 """``py -m ledgermind_api`` - start the service on 127.0.0.1:8088 (LEDGERMIND_API_HOST/PORT override).
 
 Fail-closed: a configuration error prints the VARIABLE name (never a value) and exits 2.
+
+Slow clients (security gate r1 A5, 2026-09-27): uvicorn's own timeouts do not bound a request body that
+trickles in (measured before the fix: a body dripping 1 byte every 0.4 s got no answer in 8 s). The app
+gives every request body LEDGERMIND_API_BODY_TIMEOUT_S (default 10 s) to arrive in full, else 408 and the
+connection closes. NOT bounded here and not tested: a client that never finishes its HEADERS, and
+connection-count exhaustion. Beyond 127.0.0.1, put a reverse proxy with its own header/body timeouts in front.
 """
 
 from __future__ import annotations

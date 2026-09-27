@@ -43,7 +43,7 @@ conservation, no-overdraft and hash-chain continuity, and **it** produces the ve
 ## Run what exists
 
 ```
-py -m pytest                                  # 387 tests, no network, no services
+py -m pytest                                  # 391 tests, no network, no services
 py -m tools.verify_report --corpus recorded --half clean --corpus-root <dir>  # a corpus outside the repo
 py -m tools.verify_report --corpus recorded --half clean      # exit 0, verdict OK
 py -m tools.verify_report --corpus recorded --half tampered   # exit 1, verdict TAMPERED
@@ -200,7 +200,8 @@ the machine-readable contract is [`docs/openapi.json`](docs/openapi.json).
   (`py -m ledgermind_api.keygen --id <name>` creates one); without a valid keys file the
   service refuses to start.
 - **Limits**: body over `LEDGERMIND_API_MAX_BODY_BYTES` (default 1 MiB) is 413, JSON nested
-  deeper than 64 is 422, at most 2 verifier runs at once, 60 s per run (then 504).
+  deeper than 64 is 422, a body that has not arrived in full within `LEDGERMIND_API_BODY_TIMEOUT_S`
+  (default 10 s) is 408, at most 2 verifier runs at once, 60 s per run (then 504).
 - **Routes**: `GET /v1/health`; `POST /v1/verify/corpus` (a registered corpus, by id);
   `POST /v1/verify/snapshot` (an uploaded snapshot, as JSON content); `POST /v1/java/audit`
   (interprets the Java ledger's own `verify_journal_integrity` report; with an optional

@@ -241,16 +241,26 @@ class LedgerSnapshot:
         return None
 
 
+def _whole_minor_units(value: object) -> int:
+    """A ledger amount is a whole number of minor units. ``int()`` alone TRUNCATED ``100000.9`` to
+    ``100000`` and the snapshot then verified as if nothing were wrong (parity gate r1, 2026-09-27).
+    A fractional or non-finite number is refused with ValueError, which the CLI reports as a tool
+    error (exit 3). ``100000.0`` is the same number as ``100000`` and is accepted."""
+    if isinstance(value, float) and not value.is_integer():
+        raise ValueError("a ledger amount must be a whole number of minor units, got " + repr(value))
+    return int(value)
+
+
 def _posting_from(raw: Mapping[str, object]) -> Posting:
     return Posting(
         id=int(raw["id"]),
         debit_account_id=int(raw["debitAccountId"]),
         credit_account_id=int(raw["creditAccountId"]),
-        amount=int(raw["amount"]),
+        amount=_whole_minor_units(raw["amount"]),
         asset=str(raw["asset"]),
         idempotency_key=str(raw["idempotencyKey"]),
         created_at=str(raw["createdAt"]),
-        credit_amount=None if raw.get("creditAmount") is None else int(raw["creditAmount"]),
+        credit_amount=None if raw.get("creditAmount") is None else _whole_minor_units(raw["creditAmount"]),
     )
 
 

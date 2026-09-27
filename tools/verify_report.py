@@ -162,7 +162,9 @@ def main(argv=None) -> int:
                 print("ERROR: --corpus adversarial needs --case", file=sys.stderr)
                 return EXIT_TOOL_ERROR
             snapshot = load_adversarial(args.case, root=corpus_root)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
+        # OverflowError added 2026-09-27 (parity gate r1): 1e999 parses as inf and int(inf) overflows;
+        # uncaught, that too left the process with exit 1 = TAMPERED.
         # A BROKEN CAPTURE AND A DETECTED FORGERY ARE NOT THE SAME EVENT (fixed 2026-09-22).
         # TypeError and AttributeError were missing from this tuple, so a `journal_checkpoint.json`
         # holding `null` - or any field that is null where a scalar is expected - escaped as an

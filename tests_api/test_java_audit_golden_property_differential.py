@@ -109,6 +109,18 @@ def test_positive_control_the_property_counter_fires_on_a_planted_unsafe_output(
     assert unsafe_verified(planted) == 2
 
 
+def verified_without_checkpoint(pairs: list[tuple[dict, str]]) -> int:
+    """Second counter (parity gate r1, 2026-09-27): VERIFIED while checkpointPresent is not true.
+    Section 3.2 reaches VERIFIED only through checkpointPresent=true, on both bases."""
+    return sum(1 for audit, status in pairs if status == "VERIFIED" and audit.get("checkpointPresent") is not True)
+
+
+def test_positive_control_the_checkpoint_counter_fires_on_planted_unsafe_outputs():
+    planted = [({"checkpointPresent": False}, "VERIFIED"), ({}, "VERIFIED"), ({"checkpointPresent": "true"}, "VERIFIED"),
+               ({"checkpointPresent": True}, "VERIFIED"), ({"checkpointPresent": False}, "INCOMPLETE")]
+    assert verified_without_checkpoint(planted) == 3
+
+
 def test_AC_B3_no_verified_while_tamper_or_degraded_over_golden_plus_500_generated(client):
     audits = [load_row(p)[0] for p in GOLDEN_FILES] + generated_audits(500)
     pairs = [(audit, post_audit(client, audit)["java"]["status"]) for audit in audits]
@@ -119,6 +131,10 @@ def test_AC_B3_no_verified_while_tamper_or_degraded_over_golden_plus_500_generat
     assert len(pairs) == EXPECTED_ROWS + 500
     assert risky >= 100, "the generator must actually exercise the risky region"
     assert unsafe_verified(pairs) == 0
+    no_checkpoint = sum(1 for a, _ in pairs if a.get("checkpointPresent") is not True)
+    print("audits without checkpointPresent=true:", no_checkpoint)
+    assert no_checkpoint >= 100, "the generator must actually exercise the no-checkpoint region"
+    assert verified_without_checkpoint(pairs) == 0
 
 
 # ---- AC-B.4 ----------------------------------------------------------------------------------
@@ -169,3 +185,48 @@ def test_an_unknown_shape_is_http_200_status_error_with_the_reason_never_tamper(
     body = post_audit(client, {"hello": "world"})
     assert body["java"]["status"] == "ERROR" and body["java"]["tamper_proven"] is False
     assert any(note.startswith("unknown_shape") for note in body["java"]["notes"])
+
+
+# ---- Amend round 1 (parity gate r1, 2026-09-27) ------------------------------------------------
+# Rows the verifier's mutants M2, M3, M4, M5, M7, M9 and M10 survived. Each expected value is read off
+# plan v2 section 3.2 as implemented in java_audit.py's docstrings: VERIFIED only with a checkpoint;
+# a degraded coverage needs a KNOWN upper-case reason; required fields must be real booleans;
+# tamper is proven by a signed head that left the chain; a Java side that is INCOMPLETE is not comparable.
+
+AMEND_R1_ROWS = {
+    "legacy_no_tamper_no_checkpoint_is_incomplete": (
+        {"tamperDetected": False, "chainIntact": True, "checkpointPresent": False},
+        {"status": "INCOMPLETE", "mapping_basis": "legacy", "tamper_proven": False}),
+    "field_not_degraded_no_checkpoint_is_incomplete": (
+        {"tamperDetected": False, "coverageDegraded": False, "chainIntact": True, "checkpointPresent": False},
+        {"status": "INCOMPLETE", "mapping_basis": "field", "tamper_proven": False}),
+    "field_degraded_null_reason_is_error": (
+        {"tamperDetected": False, "coverageDegraded": True, "coverageReason": None, "chainIntact": True,
+         "checkpointPresent": True, "signatureValid": True},
+        {"status": "ERROR", "mapping_basis": "field", "tamper_proven": False}),
+    "field_degraded_lower_case_reason_is_error": (
+        {"tamperDetected": False, "coverageDegraded": True, "coverageReason": "atrasado", "chainIntact": True,
+         "checkpointPresent": True, "signatureValid": True},
+        {"status": "ERROR", "mapping_basis": "field", "tamper_proven": False}),
+    "tamper_with_only_the_signed_head_gone_is_proven": (
+        {"tamperDetected": True, "coverageDegraded": False, "chainIntact": True, "checkpointPresent": True,
+         "signatureValid": True, "signedHeadStillInChain": False},
+        {"status": "TAMPER_SUSPECTED", "mapping_basis": "field", "tamper_proven": True}),
+    "tamper_detected_as_the_string_true_is_error": (
+        {"tamperDetected": "true", "coverageDegraded": False, "chainIntact": True, "checkpointPresent": True,
+         "signatureValid": True},
+        {"status": "ERROR", "mapping_basis": "field", "tamper_proven": False}),
+}
+
+
+@pytest.mark.parametrize("name", sorted(AMEND_R1_ROWS))
+def test_amend_r1_row_maps_exactly(client, name):
+    audit, expected = AMEND_R1_ROWS[name]
+    java = post_audit(client, audit)["java"]
+    assert {k: java[k] for k in expected} == expected
+
+
+def test_amend_r1_a_java_side_incomplete_is_not_comparable_even_against_python_tamper(client):
+    audit = AMEND_R1_ROWS["legacy_no_tamper_no_checkpoint_is_incomplete"][0]
+    body = post_audit(client, audit, recorded_upload_body("tampered"))
+    assert (body["java"]["status"], body["python"]["status"], body["agree"]) ==         ("INCOMPLETE", "TAMPER_SUSPECTED", "NOT_COMPARABLE")

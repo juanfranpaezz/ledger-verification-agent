@@ -1,6 +1,6 @@
 """The FastAPI application: request models, the two pure-ASGI guards, and the routes.
 
-Order on every request (plan v2 D-3/D-4): API key -> body size + JSON depth -> routing.
+Order on every request (plan v2 D-3/D-4): API key -> body size + body deadline (408) + JSON depth -> routing.
 Both guards are pure ASGI and wrap the WHOLE app, so FastAPI's automatic routes (/openapi.json,
 /docs, /redoc), unknown paths and every method (HEAD, OPTIONS) are behind the key, and an
 unauthenticated caller never gets its body read (401 beats 413).
@@ -18,6 +18,7 @@ import re
 import time
 import uuid
 from enum import Enum
+from itertools import accumulate
 from typing import Annotated, Any, Callable, Literal, Union
 
 import anyio
@@ -29,7 +30,7 @@ from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .config import ENV_KEYS_FILE, ID_PATTERN, MAX_UPLOAD_FILES, ConfigError, Settings, corpus_dir, load_settings
+from .config import DEFAULT_BODY_TIMEOUT_S, ENV_KEYS_FILE, ID_PATTERN, MAX_UPLOAD_FILES, ConfigError, Settings, corpus_dir, load_settings
 from .java_audit import agree, map_java
 from .runner import (
     CASE_LABEL_PATTERN,
@@ -138,23 +139,21 @@ class ApiKeyAuthMiddleware:
         await self.app(scope, receive, send)
 
 
-_JSON_STRING_RE = re.compile(rb'"(?:[^"\\]++|\\.)*+"', re.S)
-_JSON_BRACKET_RE = re.compile(rb"[\[\]{}]")
+# Security gate r1 F1 (2026-09-27): the old string pattern needed a CLOSING quote, so on an unterminated
+# string every later '"' restarted a scan to the end of the body - quadratic time, inside the event loop
+# (measured: 80 KB took 114 s). Here a string runs to its closing quote OR to the end of the body, which is
+# what a JSON parser does with a string that never closes, so every byte is consumed once.
+_JSON_STRING_RE = re.compile(rb'"(?:[^"\\]++|\\.)*+"?', re.S)
+_NON_BRACKET_BYTES = bytes(b for b in range(256) if b not in b"[]{}")
+_BRACKET_STEP = [1 if b in b"[{" else -1 if b in b"]}" else 0 for b in range(256)]
 
 
 def json_depth_exceeds(body: bytes, limit: int) -> bool:
     """True when the body nests arrays/objects deeper than ``limit`` (strings are ignored).
-    Runs BEFORE any JSON parser so a deep document is a 422, never a RecursionError 500."""
-    stripped = _JSON_STRING_RE.sub(b'""', body)
-    depth = 0
-    for match in _JSON_BRACKET_RE.finditer(stripped):
-        if match.group() in (b"[", b"{"):
-            depth += 1
-            if depth > limit:
-                return True
-        else:
-            depth -= 1
-    return False
+    Runs BEFORE any JSON parser so a deep document is a 422, never a RecursionError 500.
+    Linear time: one regex pass that never re-scans, one translate, one running sum (all C-level)."""
+    brackets = _JSON_STRING_RE.sub(b"", body).translate(None, _NON_BRACKET_BYTES)
+    return max(accumulate(map(_BRACKET_STEP.__getitem__, brackets)), default=0) > limit
 
 
 class BodyLimitMiddleware:
@@ -162,10 +161,12 @@ class BodyLimitMiddleware:
     bytes actually received exceed it (chunked bodies carry no Content-Length), 422 when the JSON
     nests deeper than the limit. The buffered body is then replayed to the app."""
 
-    def __init__(self, app: Callable, max_body_bytes: int, max_json_depth: int) -> None:
+    def __init__(self, app: Callable, max_body_bytes: int, max_json_depth: int,
+                 body_timeout_s: float = DEFAULT_BODY_TIMEOUT_S) -> None:
         self.app = app
         self.max_body_bytes = max_body_bytes
         self.max_json_depth = max_json_depth
+        self.body_timeout_s = body_timeout_s
 
     async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
         if scope["type"] != "http":
@@ -186,21 +187,34 @@ class BodyLimitMiddleware:
                     return
         chunks: list[bytes] = []
         total = 0
-        while True:
-            message = await receive()
-            if message["type"] == "http.disconnect":
-                return
-            if message["type"] != "http.request":
-                continue
-            chunk = message.get("body", b"")
-            total += len(chunk)
-            if total > self.max_body_bytes:
-                await _send_problem(send, 413, "body_too_large", "Request body too large",
-                                    "the body exceeds " + str(self.max_body_bytes) + " bytes", request_id)
-                return
-            chunks.append(chunk)
-            if not message.get("more_body", False):
-                break
+        too_large = False
+        # Security gate r1 A5 (2026-09-27): uvicorn does not bound a request body that trickles in, so the
+        # WHOLE body gets one deadline (a per-chunk timeout would be defeated by a one-byte drip).
+        try:
+            with anyio.fail_after(self.body_timeout_s):
+                while True:
+                    message = await receive()
+                    if message["type"] == "http.disconnect":
+                        return
+                    if message["type"] != "http.request":
+                        continue
+                    chunk = message.get("body", b"")
+                    total += len(chunk)
+                    if total > self.max_body_bytes:
+                        too_large = True
+                        break
+                    chunks.append(chunk)
+                    if not message.get("more_body", False):
+                        break
+        except TimeoutError:
+            await _send_problem(send, 408, "body_timeout", "Request body too slow",
+                                "the body did not arrive in full within " + str(self.body_timeout_s) + " s",
+                                request_id)
+            return
+        if too_large:
+            await _send_problem(send, 413, "body_too_large", "Request body too large",
+                                "the body exceeds " + str(self.max_body_bytes) + " bytes", request_id)
+            return
         body = b"".join(chunks)
         if body and json_depth_exceeds(body, self.max_json_depth):
             await _send_problem(send, 422, "validation_error", "JSON nested too deeply",
@@ -393,7 +407,7 @@ def create_app(settings: Settings | None = None, *, environ: dict[str, str] | No
     app.state.settings = settings
     # add_middleware: the LAST added is the OUTERMOST, so auth wraps the size guard.
     app.add_middleware(BodyLimitMiddleware, max_body_bytes=settings.max_body_bytes,
-                       max_json_depth=settings.max_json_depth)
+                       max_json_depth=settings.max_json_depth, body_timeout_s=settings.body_timeout_s)
     app.add_middleware(ApiKeyAuthMiddleware, key_hashes=settings.key_hashes)
 
     def problem_response(request: Request, status: int, code: str, title: str, detail: str,
