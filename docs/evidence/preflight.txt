@@ -63,7 +63,7 @@ cannot find the file specified.
 The named ABORT action from manifest v2 A2 was followed exactly:
   - P0.1 (stand-up) was NOT started.
   - No workaround was improvised and nothing was installed.
-  - D-1.1 goes to the CEO at CP-1 with one line for him:
+  - D-1.1 goes to the project owner at CP-1 with one line for him:
     'start Docker Desktop and say go, or take the fallback.'
 
 Everything in Phase 0 that does NOT need a running LedgerMind was completed

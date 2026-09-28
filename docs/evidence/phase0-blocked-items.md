@@ -3,7 +3,7 @@
 > (`tests/fixtures/recorded/`, 18 files, 2 verdicts, eligible). AC-0.3 recorded as
 > **MCP-PASS** (`docs/evidence/mcp-spike.md`), so the registry ships 4 tools. Item 5's
 > after-snapshot was taken and compares clean. Item 4 (the section 2.6 instrument-fitness
-> leg for the Phase-1 checker) remains Phase-1 work and is still gated behind the CEO's
+> leg for the Phase-1 checker) remains Phase-1 work and is still gated behind the project owner's
 > D-1.1. **The text below is the 2026-09-13 staging record and is kept verbatim; read it
 > for the commands, not for the status.**
 
@@ -14,7 +14,7 @@ down on this machine (`docs/evidence/preflight.txt`, LEG 1, exit code 1) and the
 manifest's named ABORT action forbids improvising a workaround, so none of it was
 attempted. Each item names the criterion, the command, and what flips it to MET.
 
-The CEO's action is one line, at CP-1: **start Docker Desktop and say go, or take
+The project owner's action is one line, at CP-1: **start Docker Desktop and say go, or take
 the fallback.** Nothing here needs anything else from him.
 
 ---
@@ -101,7 +101,7 @@ an unrun probe, not a decision to drop MCP.
 ## 4. The section 2.6 instrument-fitness leg for the Phase-1 checker
 
 **Blocked because:** it requires the deployment-realistic tampered corpus from item 2.
-Phase 1 is in any case gated behind the CEO's D-1.1 at CP-1 and was not started.
+Phase 1 is in any case gated behind the project owner's D-1.1 at CP-1 and was not started.
 
 ---
 
