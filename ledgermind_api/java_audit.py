@@ -80,6 +80,8 @@ def java_status(audit: Mapping[str, Any]) -> tuple[str, str, str | None]:
             return "TAMPER_SUSPECTED", "field", None
         if degraded:
             reason = audit.get("coverageReason")
+            if not isinstance(reason, str):  # null, array, object, number: unknown (an array or object is unhashable)
+                return "ERROR", "field", "unknown_shape"
             if reason in COVERAGE_INCOMPLETE:
                 return "INCOMPLETE", "field", None
             if reason in COVERAGE_DEGRADED_REASONS:
