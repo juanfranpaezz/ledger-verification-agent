@@ -1,5 +1,5 @@
 # LedgerMind no-write snapshot (manifest v2 A4, narrowed by v2.1 B4)
-# repo: C:\me\MCPs finance 1\ledgermind
+# repo: <ledgermind-checkout>
 # HEAD: 872505f03605e60168288ef056eed58794e9a1fc
 # porcelain command: git status --porcelain -- . ':(exclude)target'
 # protected set: src/**, pom.xml, docker-compose.yml, docker-compose.observability.yml, Dockerfile

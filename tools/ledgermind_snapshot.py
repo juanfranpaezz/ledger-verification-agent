@@ -26,7 +26,7 @@ files, the Dockerfile - stays covered, and an untracked NEW file anywhere outsid
 
 Usage::
 
-    py tools/ledgermind_snapshot.py --repo "C:/me/MCPs finance 1/ledgermind" \\
+    py tools/ledgermind_snapshot.py --repo <ledgermind-checkout> \\
         --out docs/evidence/ledgermind-snapshot-before.txt
     py tools/ledgermind_snapshot.py --compare before.txt after.txt
 
@@ -38,11 +38,13 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT_REPO = Path("C:/me/MCPs finance 1/ledgermind")
+# The LedgerMind checkout: $LEDGERMIND_REPO, else a sibling directory named ledgermind.
+DEFAULT_REPO = Path(os.environ.get("LEDGERMIND_REPO", str(Path(__file__).resolve().parents[2] / "ledgermind")))
 
 # Everything the invariant protects. Directories are walked; files are hashed directly.
 HASHED_DIRS = ("src",)

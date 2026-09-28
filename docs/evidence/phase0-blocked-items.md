@@ -26,7 +26,7 @@ the fallback.** Nothing here needs anything else from him.
 status literal so the checker cannot report a false MET).
 
 ```
-cd "C:/me/MCPs finance 1/ledgermind"
+cd "<ledgermind-checkout>"
 docker compose -f docker-compose.observability.yml up --build -d postgres app
 curl -i http://localhost:8080/api/journal/audit
 ```
@@ -35,7 +35,7 @@ Fallback, only on a failure of the primary (this path writes under `target/`, wh
 is why the no-write guard excludes `target/` by name):
 
 ```
-cd "C:/me/MCPs finance 1/ledgermind"
+cd "<ledgermind-checkout>"
 docker compose up -d
 ./mvnw spring-boot:run -Dspring-boot.run.profiles=demo
 curl -i http://localhost:8080/api/journal/audit
@@ -113,7 +113,7 @@ after-snapshot is a P6 task. The comparator itself is already proven to return b
 outcomes, including the `target/`-only case that must NOT trip it:
 
 ```
-py tools/ledgermind_snapshot.py --repo "C:/me/MCPs finance 1/ledgermind" \
+py tools/ledgermind_snapshot.py --repo "<ledgermind-checkout>" \
     --out docs/evidence/ledgermind-snapshot-after.txt
 py tools/ledgermind_snapshot.py --compare \
     docs/evidence/ledgermind-snapshot-before.txt \

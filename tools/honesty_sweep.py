@@ -39,7 +39,7 @@ instrument: a file misfiled as internal is a hole. Review THAT list first.
 
 Usage::
 
-    py -m tools.honesty_sweep --corpus-root "c:/dev/mejora de la AI"
+    py -m tools.honesty_sweep --corpus-root <private-harness-repo>
     py -m tools.honesty_sweep --corpus-root <tree> --scope meta/ --allowlist <json>
 
 Exit codes: 0 = every match cleared (AC-0.4 mechanical leg MET), 1 = at least one

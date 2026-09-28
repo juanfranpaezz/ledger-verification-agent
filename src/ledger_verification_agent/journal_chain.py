@@ -2,7 +2,7 @@
 
 RE-DERIVED FROM PRIMARY SOURCE, not from any other Python file in this repo. Read
 2026-09-17 (read-only) from
-``C:/me/MCPs finance 1/ledgermind/src/main/java/com/ledgermind/ledger/JournalChainer.java``
+``<ledgermind-checkout>/src/main/java/com/ledgermind/ledger/JournalChainer.java``
 at commit 872505f:
 
 * ``JournalChainer:27``   ``GENESIS = "0".repeat(64)``

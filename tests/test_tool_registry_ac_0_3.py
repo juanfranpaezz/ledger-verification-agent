@@ -20,6 +20,7 @@ breaks them - and they are the reason a count check here is worth anything at al
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -53,8 +54,9 @@ def test_declared_surface_is_exactly_four_tools_one_of_them_gated():
     assert {t.name for t in rest} == {"get_balance", "verify_journal", "reconcile_against_feed"}
 
 
-LEDGERMIND_MCP_TOOLS = Path(
-    "C:/me/MCPs finance 1/ledgermind/src/main/java/com/ledgermind/ledger/mcp/LedgerMcpTools.java"
+# The LedgerMind checkout: $LEDGERMIND_REPO, else a sibling directory named ledgermind.
+LEDGERMIND_MCP_TOOLS = Path(os.environ.get("LEDGERMIND_REPO", str(Path(__file__).resolve().parents[2] / "ledgermind"))) / (
+    "src/main/java/com/ledgermind/ledger/mcp/LedgerMcpTools.java"
 )
 
 

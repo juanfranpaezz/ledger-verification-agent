@@ -4,7 +4,8 @@
   "criterion": "AC-0.4 - Given the prepared-application corpus, when the sweep runs, then false_python_ledgermind_sentences == 0 remain. Checker: rg -i \"ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind\" meta/ returns only lines that are corrections or this plan. [PROSE on what counts as an assertion.]",
   "frozen_pattern": "ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind",
   "frozen_scope": "meta/",
-  "corpus_root": "c:/dev/mejora de la AI",
+  "corpus_root": "<private-harness-repo>",
+  "published_copy_redactions": "Local paths are placeholders, and one company name in three corpus file names and one outward glob reads 'employer'. The run recorded here used the private, unredacted names, so this copy documents that run; it will not re-match those three files byte-for-byte.",
   "the_false_claim_being_hunted": "LedgerMind's AI service is Python/FastAPI. It is not: the public repo juanfranpaezz/ledgermind reported Java 163398 / HTML 8622 / Dockerfile 841 and ZERO Python via the GitHub API on 2026-09-13. The Python/FastAPI verification agent is a SEPARATE, in-progress project (this repo), not a part of LedgerMind.",
 
   "how_to_read_this_file": [
@@ -16,7 +17,7 @@
   "outward_globs": [
     "meta/jobhunt-usa/*",
     "meta/cache/_evolve-alfred-*",
-    "meta/cache/_wortise-*",
+    "meta/cache/_employer-*",
     "meta/cache/_closer-*",
     "meta/cache/_cv-copy-*"
   ],
@@ -37,20 +38,20 @@
       "line_key": "b2808d111749af45ee57bed544d05fdd605ac8f53cc784abbc3e629bea736515",
       "class": "false-assertion-sent-history",
       "excerpt": "Despues hice LedgerMind, Java con una IA en Python/FastAPI: un agente con el que hablas natural para verificar cobros, ventas y transacciones.",
-      "evidence": "SENT. meta/JOBHUNT-PROGRESS.md:674 - 'Q1 (origin story): sent ~10:15 (meta/cache/_evolve-alfred-answer-final-2026-09-10.md)'; the same block at :677 says 'All three answers are now out.' Recipient: Alfred, Evolve's WhatsApp AI screener, 2026-09-10. Under dec-86 (assistance never substitution) the CEO pasted and sent it himself.",
+      "evidence": "SENT. meta/JOBHUNT-PROGRESS.md:674 - 'Q1 (origin story): sent ~10:15 (meta/cache/_evolve-alfred-answer-final-2026-09-10.md)'; the same block at :677 says 'All three answers are now out.' Recipient: Alfred, Evolve's WhatsApp AI screener, 2026-09-10. Under dec-86 (assistance never substitution) the project owner pasted and sent it himself.",
       "note": "NOT EDITED, deliberately. The file is the record of a message a real company already received; rewriting it would make our own archive disagree with what was actually sent. The related decision dec-96 (2026-09-13) rules that no correction message is sent to Evolve about a different defective answer, so the standing posture on this thread is 'the sent text stands uncorrected'. This line therefore keeps AC-0.4 red until the plan owner rules on whether an unfixable sent-history line counts as 'remaining'.",
       "adjudication_needed_from": "the plan owner / an independent verifier - NOT the coder"
     },
     {
-      "path": "meta/cache/_wortise-answer-angles-2026-06-21.md",
+      "path": "meta/cache/_employer-answer-angles-2026-06-21.md",
       "line_key": "757770c3e09c7d8139359634b5767fad4572690c9d8aedfe736fa320bb3d8986",
       "class": "soft-unadjudicated",
       "excerpt": "in Python and AI on purpose - FastAPI services, and projects like LedgerMind and a public AI agent I put on GitHub.",
       "evidence": "Flagged by the independent verifier meta/cache/_verifier-ledgermind-phase0-2026-09-13-1925.md section 2 as a 'softer same-class candidate, handed up rather than judged by me'.",
-      "note": "Interview-prep copy, June 2026, for a process that has since concluded (the CEO was hired by Wortise from 2026-10-01). It groups LedgerMind under a sentence about FastAPI services, which a reader can take as 'LedgerMind is one of them'. Not edited by this pass: it is prep copy for a completed process, and the judgment of whether an implication is an assertion is the [PROSE] half of this very criterion."
+      "note": "Interview-prep copy, June 2026, for a process that has since concluded. It groups LedgerMind under a sentence about FastAPI services, which a reader can take as 'LedgerMind is one of them'. Not edited by this pass: it is prep copy for a completed process, and the judgment of whether an implication is an assertion is the [PROSE] half of this very criterion."
     },
     {
-      "path": "meta/cache/_wortise-interview-prep-2026-06-21.md",
+      "path": "meta/cache/_employer-interview-prep-2026-06-21.md",
       "line_key": "e8322769bb918ba9addac97be41715689c81d003900e18e1fa966f70e7666823",
       "class": "soft-unadjudicated",
       "excerpt": "I have been deliberately moving into Python and AI -- FastAPI, ML fundamentals, projects like LedgerMind.",
@@ -58,11 +59,11 @@
       "note": "Same reading and same reason for leaving it untouched."
     },
     {
-      "path": "meta/cache/_wortise-answers-verify-2026-06-21.md",
+      "path": "meta/cache/_employer-answers-verify-2026-06-21.md",
       "line_key": "4c56281882ea49df10bf2bbd576f82ee026eae379e8ad31a99e0e894618f12c6",
       "class": "correction",
       "excerpt": "transition timeline, LedgerMind real, Python/FastAPI true, real ML depth, his salary number) AND he keeps",
-      "evidence": "Matched only because this file sits under the _wortise-* outward glob. It is a VERIFIER document listing the personal facts it could not confirm - it asserts nothing, it demands confirmation."
+      "evidence": "Matched only because this file sits under the _employer-* outward glob. It is a VERIFIER document listing the personal facts it could not confirm - it asserts nothing, it demands confirmation."
     },
     {
       "path": "meta/cache/_cv-copy-RECOMMENDATIONS-2026-06-27.md",

@@ -676,7 +676,7 @@ def main():
                 " daemon is down. It proves the tests; it does not prove the instrument."
             ),
             "derived_from": {
-                "repo": "C:/me/MCPs finance 1/ledgermind",
+                "repo": "github.com/juanfranpaezz/ledgermind",
                 "commit": "872505f03605e60168288ef056eed58794e9a1fc",
                 "symbols": [
                     "DemoSupportController.reset",

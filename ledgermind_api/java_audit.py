@@ -142,6 +142,12 @@ def map_java(audit: Mapping[str, Any], subject: str) -> dict[str, Any]:
         if audit.get("tamperDetected") is True:  # pinned 2026-09-28 (F2): never "not a tamper finding" here
             notes.append(shape + "Nothing was concluded from the report's shape, but the upload says "
                                  "tamperDetected=true: read it as a possible tamper, never as a clean result.")
+        elif "tamperDetected" in audit and audit["tamperDetected"] is not False:
+            # Present but not the JSON boolean false (e.g. the string "true"): the upload may be claiming a
+            # tamper, so this is not a clean result either (pinned 2026-09-28, pre-publish).
+            notes.append(shape + "Nothing was concluded, and tamperDetected is present but is not the JSON "
+                                 "boolean false, so the tamper question is unanswered: never read this as a "
+                                 "clean result.")
         else:
             notes.append(shape + "Nothing was concluded; this is not a tamper finding.")
     if status == "TAMPER_SUSPECTED" and "coverageDegraded" in audit and not _is_bool(audit["coverageDegraded"]):

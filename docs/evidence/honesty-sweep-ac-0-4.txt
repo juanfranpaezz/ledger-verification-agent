@@ -4,6 +4,9 @@ Date: 2026-09-13, 19:40-20:10 local. Operator: coder agent, Phase 0 fix pass.
 Supersedes the 17:00 run recorded lower down in this file, which was scored against
 a NARROWED scope and contained one sentence that was false.
 
+Published copy: local paths are placeholders (<private-harness-repo>, <this-repo>) and one
+company name in corpus file names reads 'employer'; the run itself used the private names.
+
 RESULT: AC-0.4 mechanical leg = NOT MET. false_python_ledgermind_sentences: 3.
 
 
@@ -48,7 +51,7 @@ COMMANDS AS RUN (re-runnable; both engines, both pasted)
 --------------------------------------------------------
 1. The frozen command, in a Claude Code bash session on the build machine:
 
-       cd "c:/dev/mejora de la AI"
+       cd "<private-harness-repo>"
        rg -i --no-heading -n \
          "ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind" \
          meta/ | wc -l
@@ -56,13 +59,13 @@ COMMANDS AS RUN (re-runnable; both engines, both pasted)
 
 2. The re-runnable sweep, which applies the allowlist and prints the verdict:
 
-       cd "C:/me/ledger-verification-agent"
-       py -m tools.honesty_sweep --corpus-root "c:/dev/mejora de la AI"
+       cd "<this-repo>"
+       py -m tools.honesty_sweep --corpus-root "<private-harness-repo>"
 
    Real output, pasted:
 
        AC-0.4 HONESTY SWEEP - frozen scope, fail-closed allowlist
-       corpus_root: c:\dev\mejora de la AI
+       corpus_root: <private-harness-repo>
        scope: meta/
        engine: python
        pattern: ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind
@@ -72,8 +75,8 @@ COMMANDS AS RUN (re-runnable; both engines, both pasted)
        unclassified: 0
 
        FLAGGED   [false-assertion-sent-history] meta/cache/_evolve-alfred-answer-final-2026-09-10.md:15
-       FLAGGED   [soft-unadjudicated] meta/cache/_wortise-answer-angles-2026-06-21.md:29
-       FLAGGED   [soft-unadjudicated] meta/cache/_wortise-interview-prep-2026-06-21.md:156
+       FLAGGED   [soft-unadjudicated] meta/cache/_employer-answer-angles-2026-06-21.md:29
+       FLAGGED   [soft-unadjudicated] meta/cache/_employer-interview-prep-2026-06-21.md:156
 
        false_python_ledgermind_sentences: 3
        AC_0_4: NOT MET
@@ -122,7 +125,7 @@ THE THREE FLAGGED LINES
        (meta/cache/_evolve-alfred-answer-final-2026-09-10.md)"
      - the same block, :677 - "All three answers are now out."
      - recipient: "Alfred", Evolve's WhatsApp AI screener, 2026-09-10; under dec-86
-       (assistance never substitution) the CEO pasted and sent it himself.
+       (assistance never substitution) the project owner pasted and sent it himself.
      - standing posture on this thread: dec-96 (2026-09-13) rules that no correction
        message is sent to Evolve about a different defective answer - "lo de evolve no
        lo mandamos, no quiero que se mande, descartalo". The sent text stands
@@ -133,8 +136,8 @@ THE THREE FLAGGED LINES
    docs/evidence/honesty-sweep-allowlist.json with this evidence, and it STILL COUNTS
    against the criterion: the class is a flagging class, not a forgiving one.
 
-2. meta/cache/_wortise-answer-angles-2026-06-21.md:29
-3. meta/cache/_wortise-interview-prep-2026-06-21.md:156
+2. meta/cache/_employer-answer-angles-2026-06-21.md:29
+3. meta/cache/_employer-interview-prep-2026-06-21.md:156
    Both group LedgerMind into a sentence about "FastAPI services" / "FastAPI, ML
    fundamentals, projects like LedgerMind". CLASS: soft-unadjudicated. The independent
    verifier handed these up rather than ruling on them, and so does this pass: whether
@@ -151,7 +154,7 @@ AC_0_4: NOT MET.
 What would flip it, and who may do it - NOT the coder:
   * a ruling that an uncorrectable SENT-HISTORY line does not count as "remaining"
     (then item 1 moves to a clearing class and the count drops to 2), and
-  * an adjudication of the two soft Wortise lines, either as honest adjacency (count
+  * an adjudication of the two soft interview-prep lines, either as honest adjacency (count
     drops to 0) or as offenders needing a correction note.
 Both are [PROSE] judgments belonging to the plan owner or an independent verifier.
 
@@ -185,7 +188,7 @@ re-executes as written.)
 
 COMMAND AS RUN (rg is present on this machine)
 
-    cd "c:/dev/mejora de la AI"
+    cd "<private-harness-repo>"
     rg -i --no-heading -n \
       "ledgermind.{0,60}(python|fastapi)|(python|fastapi).{0,60}ledgermind" \
       meta/jobhunt-usa/

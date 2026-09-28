@@ -101,7 +101,9 @@ RECORDED_ROOT = REPO_ROOT / "tests" / "fixtures" / "recorded"
 FIXTURES_ROOT = REPO_ROOT / "tests" / "fixtures"
 
 BASE_URL = "http://localhost:8080"
-LEDGERMIND_REPO = "C:/me/MCPs finance 1/ledgermind"
+# The LedgerMind checkout: $LEDGERMIND_REPO, else a sibling directory named ledgermind.
+LEDGERMIND_REPO = os.environ.get("LEDGERMIND_REPO", str(REPO_ROOT.parent / "ledgermind"))
+LEDGERMIND_UPSTREAM = "github.com/juanfranpaezz/ledgermind"
 COMPOSE_FILE = "docker-compose.observability.yml"
 PG_SERVICE = "postgres"
 PG_USER = "ledgermind"
@@ -912,7 +914,7 @@ def main(argv=None):
         ),
         "recorded_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "base_url": BASE_URL,
-        "ledgermind_repo": LEDGERMIND_REPO,
+        "ledgermind_repo": LEDGERMIND_UPSTREAM,
         "http_requests": len(client.http_log),
         "http_429_encountered": len(rate_limited),
         "http_429_retries": client.retries_after_429,

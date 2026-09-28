@@ -1,7 +1,7 @@
 """The checkpoint plane: the canonical signed message, the key's structure, and the signature.
 
 RE-DERIVED FROM PRIMARY SOURCE (read-only, 2026-09-17), from
-``C:/me/MCPs finance 1/ledgermind/src/main/java/com/ledgermind/ledger/JournalCheckpointService.java``
+``<ledgermind-checkout>/src/main/java/com/ledgermind/ledger/JournalCheckpointService.java``
 at commit 872505f::
 
     public static String checkpointMessageString(long chainSeq, String headHash) {

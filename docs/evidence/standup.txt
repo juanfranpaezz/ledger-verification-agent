@@ -6,7 +6,7 @@ elapsed_to_healthy_seconds=320        (cap: 600. Measured from the compose comma
 
 THE EXACT COMMAND
 -----------------
-    cd "C:/me/MCPs finance 1/ledgermind"
+    cd "<ledgermind-checkout>"
     docker compose -f docker-compose.observability.yml up --build -d postgres app
 
 Only postgres and app were named, so Prometheus and Grafana never started (the machine
@@ -92,7 +92,7 @@ fallback is only for a failure of the primary.
 PRIMARY (manifest v2 A1: the committed compose file already declares the app
 service, so NO new compose file is authored in either repo):
 
-    cd "C:/me/MCPs finance 1/ledgermind"
+    cd "<ledgermind-checkout>"
     docker compose -f docker-compose.observability.yml up --build -d postgres app
 
     # Compose starts only the named services plus their dependencies, so
@@ -105,7 +105,7 @@ FALLBACK (only if the primary fails; README.md lines 97-103 of the LedgerMind
 repo). Note this path writes compiled output under target/, which is why the
 no-write guard excludes target/ by name (manifest v2.1 B4):
 
-    cd "C:/me/MCPs finance 1/ledgermind"
+    cd "<ledgermind-checkout>"
     docker compose up -d
     ./mvnw spring-boot:run -Dspring-boot.run.profiles=demo
     curl -i http://localhost:8080/api/journal/audit

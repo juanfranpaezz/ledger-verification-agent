@@ -4,7 +4,7 @@
   "ac_0_2_reason": "Captured from a RUNNING LedgerMind demo stack. The tampered half comes from a real POST /api/demo/tamper against that stack, exactly as manifest section 2.6 requires; nothing here was computed or hand-edited.",
   "recorded_at_utc": "2026-09-14T16:02:38Z",
   "base_url": "http://localhost:8080",
-  "ledgermind_repo": "C:/me/MCPs finance 1/ledgermind",
+  "ledgermind_repo": "github.com/juanfranpaezz/ledgermind",
   "http_requests": 21,
   "http_429_encountered": 0,
   "http_429_retries": 0,

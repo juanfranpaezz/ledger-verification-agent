@@ -43,7 +43,7 @@ OpenJDK 64-Bit Server VM Temurin-21.0.11+10 (build 21.0.11+10-LTS, mixed mode, s
 
 Git Bash equivalent (v2.1 B4 names both):
 $ echo "$JAVA_HOME"; test -d "$JAVA_HOME" && "$JAVA_HOME/bin/java" -version
-JAVA_HOME=C:\Users\pezfr\.jdks\jdk-21.0.11+10
+JAVA_HOME=<user-home>\.jdks\jdk-21.0.11+10
 test -d: OK
 openjdk version "21.0.11" 2026-04-21 LTS
 

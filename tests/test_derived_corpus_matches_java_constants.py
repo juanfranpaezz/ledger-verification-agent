@@ -15,6 +15,7 @@ machine that only has this repo - a skip is an honest "not checked here", not a 
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -22,7 +23,8 @@ import pytest
 
 from tools import derive_fixtures as df
 
-LEDGERMIND = Path("C:/me/MCPs finance 1/ledgermind")
+# The LedgerMind checkout: $LEDGERMIND_REPO, else a sibling directory named ledgermind.
+LEDGERMIND = Path(os.environ.get("LEDGERMIND_REPO", str(Path(__file__).resolve().parents[2] / "ledgermind")))
 DEMO_CONTROLLER = LEDGERMIND / "src/main/java/com/ledgermind/ledger/web/DemoSupportController.java"
 ACCOUNT_ENTITY = LEDGERMIND / "src/main/java/com/ledgermind/ledger/Account.java"
 FIXTURES = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "derived_from_source"
