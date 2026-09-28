@@ -73,11 +73,13 @@ def java_status(audit: Mapping[str, Any]) -> tuple[str, str, str | None]:
         basis = "field" if "coverageDegraded" in audit else "legacy"
         return "ERROR", basis, "unknown_shape"
     if "coverageDegraded" in audit:
+        # Rule 1 comes before the coverage type check (plan v2 section 3.2, pinned 2026-09-28, F2): a
+        # coverageDegraded that is not a boolean must never hide a tamper signal.
+        if audit["tamperDetected"]:
+            return "TAMPER_SUSPECTED", "field", None
         degraded = audit["coverageDegraded"]
         if not _is_bool(degraded):
             return "ERROR", "field", "unknown_shape"
-        if audit["tamperDetected"]:
-            return "TAMPER_SUSPECTED", "field", None
         if degraded:
             reason = audit.get("coverageReason")
             if not isinstance(reason, str):  # null, array, object, number: unknown (an array or object is unhashable)
@@ -134,10 +136,17 @@ def map_java(audit: Mapping[str, Any], subject: str) -> dict[str, Any]:
     status, basis, error_code = java_status(audit)
     notes = []
     if error_code is not None:
-        notes.append(error_code + ": the audit report does not have the shape this mapping knows "
-                                  "(required booleans tamperDetected, chainIntact, checkpointPresent; "
-                                  "coverageReason in ATRASADO, DETENIDO, SIN_CHECKPOINT when coverage is degraded). "
-                                  "Nothing was concluded; this is not a tamper finding.")
+        shape = (error_code + ": the audit report does not have the shape this mapping knows "
+                              "(required booleans tamperDetected, chainIntact, checkpointPresent; "
+                              "coverageReason in ATRASADO, DETENIDO, SIN_CHECKPOINT when coverage is degraded). ")
+        if audit.get("tamperDetected") is True:  # pinned 2026-09-28 (F2): never "not a tamper finding" here
+            notes.append(shape + "Nothing was concluded from the report's shape, but the upload says "
+                                 "tamperDetected=true: read it as a possible tamper, never as a clean result.")
+        else:
+            notes.append(shape + "Nothing was concluded; this is not a tamper finding.")
+    if status == "TAMPER_SUSPECTED" and "coverageDegraded" in audit and not _is_bool(audit["coverageDegraded"]):
+        notes.append("coverageDegraded is not a boolean; it was not read, because tamperDetected=true wins "
+                     "(worst wins)")
     if basis == "legacy":
         notes.append("legacy shape: no coverageDegraded field (a capture made before the coverage fields existed)")
     if audit.get("coverageDegraded") is True and isinstance(audit.get("coverageReason"), str):

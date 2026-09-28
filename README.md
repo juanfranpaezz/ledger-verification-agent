@@ -267,6 +267,7 @@ flowchart TD
   JC -- "no (legacy capture)" --> JL{"checkpointPresent?"}
   JC -- yes --> JD{"coverageDegraded?"}
   JD -- yes --> JR{"coverageReason"}
+  JD -- "not a boolean" --> JE
   JR -- SIN_CHECKPOINT --> JI["INCOMPLETE"]
   JR -- "ATRASADO / DETENIDO" --> JG["COVERAGE_DEGRADED"]
   JR -- other --> JE
