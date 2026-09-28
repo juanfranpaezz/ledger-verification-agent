@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field, RootModel, field_validator, m
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .config import DEFAULT_BODY_TIMEOUT_S, ENV_KEYS_FILE, ID_PATTERN, MAX_UPLOAD_FILES, ConfigError, Settings, corpus_dir, load_settings
-from .java_audit import agree, map_java
+from .java_audit import agree, holds_non_finite, map_java
 from .runner import (
     CASE_LABEL_PATTERN,
     REQUIRED_NAME,
@@ -68,6 +68,21 @@ def problem_body(status: int, code: str, title: str, detail: str, request_id: st
     }
     body.update(extra)
     return body
+
+
+class AsciiJSONResponse(JSONResponse):
+    """Every JSON answer of the service (parity gate r2 A1, 2026-09-27). A lone-surrogate escape such as
+    ``"\\udc00x"`` is legal JSON; echoed in ``native`` it made FastAPI's default path (pydantic writing
+    UTF-8) and Starlette's JSONResponse (``ensure_ascii=False`` then ``.encode("utf-8")``) raise, i.e.
+    HTTP 500 text/plain where the CLI gives a verdict. ASCII-escaped output carries any code point.
+    Setting this as ``default_response_class`` also turns off FastAPI's pydantic ``dump_json`` fast path;
+    pydantic's json-mode conversion still runs first, so NaN/inf keep arriving here as null and
+    ``allow_nan=False`` never has to refuse one. Known limit (measured 2026-09-27): that json-mode
+    conversion replaces a lone surrogate inside a dict KEY with U+FFFD; values keep it."""
+
+    def render(self, content: Any) -> bytes:
+        return json.dumps(content, ensure_ascii=True, allow_nan=False, indent=None,
+                          separators=(",", ":")).encode("ascii")
 
 
 def _request_id(scope: dict) -> str:
@@ -151,8 +166,17 @@ _BRACKET_STEP = [1 if b in b"[{" else -1 if b in b"]}" else 0 for b in range(256
 def json_depth_exceeds(body: bytes, limit: int) -> bool:
     """True when the body nests arrays/objects deeper than ``limit`` (strings are ignored).
     Runs BEFORE any JSON parser so a deep document is a 422, never a RecursionError 500.
-    Linear time: one regex pass that never re-scans, one translate, one running sum (all C-level)."""
-    brackets = _JSON_STRING_RE.sub(b"", body).translate(None, _NON_BRACKET_BYTES)
+    Linear time: one regex pass that never re-scans, one translate, one running sum (all C-level).
+
+    Security gate r2 (2026-09-27): the scan used to read the RAW bytes, but ``json.loads`` on bytes
+    auto-detects UTF-8/16/32. In UTF-16LE the character U+2200 is the bytes 00 22, which a byte scan
+    reads as a quote, so every bracket after it was hidden (measured by the gate: depth 2000 reached
+    json.dump and pydantic, HTTP 500). The body is now decoded the way the parser picks its encoding
+    (``json.detect_encoding``), strictly, and the scan runs on its UTF-8 form, where an ASCII byte is
+    always an ASCII character. Raises UnicodeDecodeError (a ValueError) when the body is not text in
+    that encoding; the caller answers it with a 400 problem."""
+    utf8 = body.decode(json.detect_encoding(body)).encode("utf-8")
+    brackets = _JSON_STRING_RE.sub(b"", utf8).translate(None, _NON_BRACKET_BYTES)
     return max(accumulate(map(_BRACKET_STEP.__getitem__, brackets)), default=0) > limit
 
 
@@ -216,7 +240,14 @@ class BodyLimitMiddleware:
                                 "the body exceeds " + str(self.max_body_bytes) + " bytes", request_id)
             return
         body = b"".join(chunks)
-        if body and json_depth_exceeds(body, self.max_json_depth):
+        try:
+            too_deep = bool(body) and json_depth_exceeds(body, self.max_json_depth)
+        except UnicodeDecodeError as exc:
+            await _send_problem(send, 400, "bad_request", "Body is not JSON text",
+                                "the body is not valid " + exc.encoding + " text (the encoding JSON detection "
+                                "picks from its first bytes)", request_id)
+            return
+        if too_deep:
             await _send_problem(send, 422, "validation_error", "JSON nested too deeply",
                                 "the JSON nests deeper than " + str(self.max_json_depth) + " levels", request_id)
             return
@@ -338,6 +369,15 @@ class JavaAuditRequest(BaseModel):
                                                                         "given, the Python verifier runs on it and "
                                                                         "agree compares the two verdicts")
 
+    @field_validator("audit")
+    @classmethod
+    def _finite_numbers_only(cls, audit: dict[str, Any]) -> dict[str, Any]:
+        # Parity gate r2 A3 (2026-09-27): refuse, never echo a changed report (NaN/inf would come back null).
+        if holds_non_finite(audit):
+            raise ValueError("the audit holds a non-finite number (NaN, Infinity or an overflow such as 1e999); "
+                             "a Java JournalIntegrityReport never does")
+        return audit
+
 
 class JavaAuditResponse(BaseModel):
     java: UniformVerdict
@@ -403,6 +443,7 @@ def create_app(settings: Settings | None = None, *, environ: dict[str, str] | No
             "never calls Java). Every route requires the X-API-Key header."
         ),
         dependencies=[Security(API_KEY_SCHEME)],
+        default_response_class=AsciiJSONResponse,
     )
     app.state.settings = settings
     # add_middleware: the LAST added is the OUTERMOST, so auth wraps the size guard.

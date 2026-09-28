@@ -175,7 +175,14 @@ def _write_json(directory: Path, name: str, value: Any) -> None:
         raise ApiProblem(422, "validation_error", "File name refused",
                          "the file system refused a staged file name (" + type(exc).__name__ + ")") from None
     with handle:
-        json.dump(value, handle)
+        try:
+            json.dump(value, handle)
+        except RecursionError:
+            # Security gate r2 (2026-09-27): json.dump recurses in pure Python, so a document nested
+            # past the interpreter's recursion limit raised RecursionError here -> 500. The depth guard
+            # should stop such a body first; this is the second line, and it is the client's input: 422.
+            raise ApiProblem(422, "validation_error", "JSON nested too deeply",
+                             "the uploaded JSON nests too deeply to be staged for the verifier") from None
 
 
 def verify_recorded_upload(py_exe: str, repo_root: Path, label: str, files: Mapping[str, Any],

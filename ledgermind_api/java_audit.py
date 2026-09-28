@@ -15,9 +15,27 @@ Captures made before 2026-09-24 have no ``coverageDegraded``: those map on the `
 
 from __future__ import annotations
 
+import math
 from typing import Any, Mapping
 
 JAVA_BACKEND = "java-ledger-audit"
+
+
+def holds_non_finite(value: Any) -> bool:
+    """True when a parsed JSON value holds NaN or an infinity anywhere (``json.loads`` turns ``NaN``,
+    ``Infinity`` and an overflow such as ``1e999`` into those floats). Parity gate r2 A3 (2026-09-27):
+    the service refuses such an audit with 422 instead of echoing it in ``native`` as null, which would
+    silently change the uploaded report. Iterative, so depth never raises."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return True
+        if isinstance(item, dict):
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
+    return False
 REQUIRED_BOOLEANS = ("tamperDetected", "chainIntact", "checkpointPresent")
 COVERAGE_INCOMPLETE = frozenset({"SIN_CHECKPOINT"})
 COVERAGE_DEGRADED_REASONS = frozenset({"ATRASADO", "DETENIDO"})

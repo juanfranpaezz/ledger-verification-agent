@@ -186,8 +186,24 @@ def main(argv=None) -> int:
         )
         return EXIT_TOOL_ERROR
 
-    result = check_all(snapshot, signature_backend=backend)
-    print(json.dumps(result.as_dict(), indent=2, default=str) if args.as_json else render(result))
+    # Parity gate r2 A2 (2026-09-27): check_all and its print sat OUTSIDE any handler, so an input that
+    # loads but crashes a check (measured: a lone surrogate like 'ORD-\ud800' in a hashed field raises
+    # UnicodeEncodeError) left the interpreter with exit 1 = TAMPERED and no verdict. A crash while
+    # checking is not a finding about the ledger: exit 3. The report text is built in full before the
+    # print, so a crash never leaves half a verdict on stdout.
+    try:
+        result = check_all(snapshot, signature_backend=backend)
+        report = json.dumps(result.as_dict(), indent=2, default=str) if args.as_json else render(result)
+        print(report)
+    except Exception as exc:  # noqa: BLE001 - any crash here is a tool error, never a verdict
+        print(
+            "ERROR: the checks CRASHED on this input, so NOTHING was verified ("
+            + type(exc).__name__
+            + "). The capture loaded but a value in it could not be processed. It is NOT a tamper "
+            "finding. Exit 3 (tool error), never exit 1, which in this tool means TAMPERED.",
+            file=sys.stderr,
+        )
+        return EXIT_TOOL_ERROR
 
     # A1, the load-bearing half: a checkpoint that exists and was NOT cryptographically
     # verified can never leave this tool with a success exit code.
