@@ -98,6 +98,9 @@ async def _send_problem(send: Callable, status: int, code: str, title: str, deta
         "headers": [
             (b"content-type", PROBLEM_MEDIA_TYPE.encode("ascii")),
             (b"content-length", str(len(payload)).encode("ascii")),
+            # A guard may answer while the body is still arriving (401, 408); without this a client that
+            # keeps sending bytes holds the connection open indefinitely (security gate r3, S1).
+            (b"connection", b"close"),
             *headers,
         ],
     })
