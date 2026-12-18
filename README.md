@@ -4,18 +4,39 @@
 can **never move money**: every tool it is allowed to call is a read, and the
 verdict is produced by a deterministic Python checker, not by the model.
 
-> **PHASE 0 + PHASE 1 - this is not the shipping README.** The repository holds the
-> Phase-0 gate (preflight evidence, a recorded and a source-derived fixture corpus,
-> the read-only tool registry as declarative metadata, the guards that protect the
-> Java ledger from being written to) **and the Phase-1 deterministic verifier**.
-> There is still **no agent loop, no model client and no HTTP client**. Phase 2 (agent loop,
+> **What this repository contains.** The Phase-0 gate (preflight evidence, a recorded and a
+> source-derived fixture corpus, the read-only tool registry as declarative metadata, the guards
+> that protect the Java ledger from being written to) **and the Phase-1 deterministic verifier**,
+> which checks money conservation, no-overdraft and SHA-256 hash-chain continuity over a ledger
+> corpus and verifies the ML-DSA-65 (post-quantum) checkpoint signature when OpenSSL >= 3.5 is
+> available. There is still **no agent loop, no model client and no HTTP client**. Phase 2 (agent loop,
 > evals, CI) is a planned addition after 2026-10-28, on a simulated model at zero cost; the
 > verifier and the FastAPI service are complete. An **optional
-> FastAPI service** now exists in `ledgermind_api/` (API Run A): it runs the verifier
+> FastAPI service** exists in `ledgermind_api/` (API Run A): it runs the verifier
 > CLI behind an API key, binds 127.0.0.1:8088 by default, and sits outside the verifier
 > package. API Run B added the Java audit route, a Dockerfile, a committed
-> `docs/openapi.json` and a runbook; any AI model is still missing. The full README (diagrams, quickstart, evals, LIMITS,
-> the reuse disclosure) is a Phase-4 deliverable. Nothing here has been published anywhere.
+> `docs/openapi.json` and a runbook; any AI model is still missing.
+
+## Stack
+
+- **Python >= 3.11.** The verifier core has zero runtime dependencies; `pytest` is the only dev dependency.
+- **FastAPI + uvicorn** only for the optional service (`api` extra); `httpx` for its tests (`api-test` extra).
+- **OpenSSL >= 3.5** command-line tool for ML-DSA-65 checkpoint-signature verification (auto-selected when present).
+- **Docker** only to build and run the optional service image.
+
+## Tests
+
+```
+py -m pip install -e ".[dev]"          # core suite
+py -m pytest                          # core suite, no network, no services
+py -m pip install -e ".[api,api-test]"
+py -m pytest tests_api                # the optional FastAPI service's tests
+```
+
+Signature checks need the `openssl` executable (OpenSSL >= 3.5) on PATH; without it the
+signature leg reports UNVERIFIED and the tests that expect a verified clean corpus fail.
+Six tests in `tests/` compare against a local LedgerMind Java checkout and are skipped when
+it is not present.
 
 ## What it will be
 
@@ -330,4 +351,4 @@ is a guard someone weakens under pressure.
 
 ## License
 
-Apache-2.0 - see [`LICENSE`](LICENSE). The repository is not published.
+Apache-2.0 - see [`LICENSE`](LICENSE).
