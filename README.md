@@ -73,8 +73,8 @@ py -m tools.fixture_report --corpus derived   # exits 1 on purpose: not an AC-0.
 py tools/derive_fixtures.py               # regenerate the source-derived corpus
 ```
 
-Use `py`, never `python`: on this machine bare `python` is the Microsoft Store alias
-stub and does not run.
+On Windows use `py`: there, bare `python` is often the Microsoft Store alias
+stub and does not run. On Linux or macOS use `python3` instead.
 
 The suite needs no network, no Docker and no LedgerMind. It has no runtime
 dependencies at all; `pytest` is the only dev dependency.
